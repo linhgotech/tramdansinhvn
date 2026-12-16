@@ -1,8 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <rect width="128" height="128" rx="28" fill="#0B1120"/>
-  <circle cx="64" cy="64" r="46" stroke="#0F766E" stroke-width="6" stroke-dasharray="12 8"/>
-  <circle cx="64" cy="64" r="30" stroke="#14B8A6" stroke-width="5"/>
-  <path d="M64 26C51 26 41 36.2 41 49.5C41 67 64 94 64 94C64 94 87 67 87 49.5C87 36.2 77 26 64 26Z" fill="#EA580C"/>
-  <circle cx="64" cy="49" r="10" fill="#FFFFFF"/>
-  <circle cx="92" cy="36" r="8" fill="#DC2626"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F472B6"/>
+      <stop offset="48%" stop-color="#7C3AED"/>
+      <stop offset="100%" stop-color="#14B8A6"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="96" y1="64" x2="416" y2="448" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="120" y1="120" x2="392" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#99F6E4" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="124" fill="url(#bg)"/>
+  <rect x="28" y="28" width="456" height="456" rx="102" fill="url(#glass)" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="6"/>
+  <circle cx="256" cy="256" r="154" stroke="url(#ring)" stroke-width="14" stroke-opacity="0.55" stroke-dasharray="28 18"/>
+  <circle cx="256" cy="256" r="106" fill="#FFFFFF" fill-opacity="0.22" stroke="#FFFFFF" stroke-width="8"/>
+  <!-- Crisp Microphone + Radar Pin Glyph -->
+  <rect x="224" y="168" width="64" height="114" rx="32" fill="#FFFFFF"/>
+  <path d="M190 258C190 294.45 219.55 324 256 324C292.45 324 322 294.45 322 258" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round"/>
+  <path d="M256 324V368" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round"/>
+  <path d="M216 368H296" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round"/>
+  <circle cx="378" cy="134" r="24" fill="#2DD4BF" stroke="#FFFFFF" stroke-width="8"/>
 </svg>

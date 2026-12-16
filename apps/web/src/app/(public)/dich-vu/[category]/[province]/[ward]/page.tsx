@@ -6,7 +6,9 @@ import { ArrowLeft, Mic, ShieldCheck } from 'lucide-react';
 import { getWardSeoBundle } from '@/lib/server-data';
 import { buildCategoryWardSeoJsonLd, safeJsonLdString } from '@/lib/seo-jsonld';
 import { FALLBACK_WARDS } from '@/lib/fallback-data';
-import { StationCard } from '@/components/StationCard';
+import { AppHeader } from '@/components/AppHeader';
+import { AppInstallBanner } from '@/components/AppInstallHub';
+import { PaginatedStationsSection } from '@/components/PaginatedStationsSection';
 
 export const revalidate = 1800;
 
@@ -55,51 +57,55 @@ export default async function CategoryWardSeoPage({ params }: CategoryWardProps)
   const jsonLd = buildCategoryWardSeoJsonLd({ category: cat, ward, stations });
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-16">
+    <div className="min-h-[100dvh] pb-16">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: safeJsonLdString(jsonLd) }}
       />
 
-      <header className="bg-surface-night text-white">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4">
-          <Link
-            href={`/dia-phuong/${ward.province_slug}/${ward.slug}`}
-            className="inline-flex items-center gap-2 text-sm font-bold text-teal-300"
-          >
-            <ArrowLeft className="h-4 w-4" /> {ward.name}
-          </Link>
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-station-verified px-3 py-1.5 text-xs font-extrabold text-white"
-          >
-            <Mic className="h-3.5 w-3.5" /> Nói tìm nhanh
-          </Link>
-        </div>
-      </header>
+      <AppHeader active="wards" subtitle={`${cat.shortLabel} • ${ward.name}`} />
 
-      <main className="mx-auto max-w-5xl space-y-8 px-4 pt-6">
-        <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
-          <span className="inline-flex items-center gap-1 rounded-full bg-station-verified-bg px-3 py-1 text-xs font-bold text-station-verified">
-            <ShieldCheck className="h-3.5 w-3.5" /> Trạm Neo 2 Tầng • Trust Score Minh Bạch
+      <main className="mx-auto max-w-6xl space-y-6 px-3 pt-5 sm:px-4">
+        <section className="glass-panel rounded-[30px] p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Link
+              href={`/dia-phuong/${ward.province_slug}/${ward.slug}`}
+              className="btn-luminous-pearl inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-luminous-violet" /> {ward.name}
+            </Link>
+
+            <Link
+              href="/"
+              className="btn-luminous-violet inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-extrabold"
+            >
+              <Mic className="h-3.5 w-3.5" /> Nói tìm nhanh
+            </Link>
+          </div>
+
+          <span className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-teal-500/15 px-3 py-1 text-xs font-extrabold text-teal-800">
+            <ShieldCheck className="h-3.5 w-3.5 text-teal-600" /> Trạm Neo 2 Tầng • Trust Score
+            Minh Bạch
           </span>
-          <h1 className="mt-3 text-2xl font-black text-slate-950 sm:text-3xl">
+
+          <h1 className="mt-2.5 text-2xl font-black tracking-tight text-slate-950 sm:text-3xl">
             {cat.label} tại {ward.name}, {ward.province_name}
           </h1>
-          <p className="mt-2 text-sm text-slate-600">{cat.description}</p>
-          <p className="mt-2 text-xs font-bold text-slate-700">
-            Khung giá tham khảo: <span className="text-station-verified">{cat.typicalPriceRange}</span>
+          <p className="mt-2 text-xs font-medium text-slate-600 sm:text-sm">{cat.description}</p>
+          <p className="mt-2 text-xs font-extrabold text-slate-800">
+            Khung giá tham khảo:{' '}
+            <span className="text-teal-700">{cat.typicalPriceRange}</span>
           </p>
         </section>
 
-        <section className="grid gap-3 md:grid-cols-2">
-          {stations.map((st) => (
-            <StationCard key={st.id} station={st} />
-          ))}
+        <AppInstallBanner />
+
+        <section className="glass-panel rounded-[28px] p-5 sm:p-6">
+          <PaginatedStationsSection stations={stations} />
         </section>
 
-        <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
-          <h2 className="text-xs font-extrabold uppercase tracking-wide text-slate-500">
+        <section className="glass-card space-y-3 rounded-[24px] p-5">
+          <h2 className="text-xs font-black uppercase tracking-wider text-slate-500">
             Các nhóm dịch vụ khác tại {ward.name}
           </h2>
           <div className="flex flex-wrap gap-2">
@@ -107,23 +113,23 @@ export default async function CategoryWardSeoPage({ params }: CategoryWardProps)
               <Link
                 key={other.id}
                 href={`/dich-vu/${other.slug}/${ward.province_slug}/${ward.slug}`}
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:border-station-verified"
+                className="btn-luminous-pearl rounded-full px-3.5 py-1.5 text-xs font-extrabold"
               >
                 {other.label}
               </Link>
             ))}
           </div>
           {neighborWards.length > 0 && (
-            <div className="pt-2">
-              <p className="text-xs font-bold text-slate-500">
+            <div className="border-t border-white/75 pt-3">
+              <p className="text-xs font-extrabold text-slate-600">
                 {cat.shortLabel} tại các phường lân cận:
               </p>
-              <div className="mt-1.5 flex flex-wrap gap-3">
+              <div className="mt-2 flex flex-wrap gap-2">
                 {neighborWards.map((nw) => (
                   <Link
                     key={nw.id}
                     href={`/dich-vu/${cat.slug}/${nw.province_slug}/${nw.slug}`}
-                    className="text-xs font-bold text-station-verified hover:underline"
+                    className="rounded-full bg-white/80 px-3 py-1 text-xs font-extrabold text-luminous-violet shadow-xs hover:bg-violet-50"
                   >
                     {nw.name}
                   </Link>

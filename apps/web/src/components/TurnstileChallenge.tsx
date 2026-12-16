@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
+import { CountdownProgressBar } from '@/components/ui/CountdownProgressBar';
 
 declare global {
   interface Window {
@@ -112,15 +113,20 @@ export function TurnstileChallenge({
   if (!siteKey) return null;
 
   return (
-    <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-      <div className="mb-2 flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
-        {loading ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-station-verified" />
-        ) : (
-          <ShieldCheck className="h-3.5 w-3.5 text-station-verified" />
-        )}
-        {compactLabel}
-      </div>
+    <div className="glass-card mt-3 rounded-2xl p-3">
+      {loading ? (
+        <CountdownProgressBar
+          active
+          variant="compact"
+          estimatedMs={1800}
+          label={compactLabel}
+        />
+      ) : (
+        <div className="mb-2 flex items-center gap-1.5 text-[11px] font-extrabold text-teal-800">
+          <ShieldCheck className="h-3.5 w-3.5 text-teal-600" />
+          {compactLabel}
+        </div>
+      )}
       <div ref={containerRef} />
     </div>
   );

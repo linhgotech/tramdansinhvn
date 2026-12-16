@@ -2,11 +2,13 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { STATION_CATEGORIES } from '@tram-dan-sinh/shared';
-import { ArrowLeft, MapPin, Mic, Wrench } from 'lucide-react';
+import { MapPin, Mic, Wrench } from 'lucide-react';
 import { getWardSeoBundle } from '@/lib/server-data';
 import { buildWardSeoJsonLd, safeJsonLdString } from '@/lib/seo-jsonld';
 import { FALLBACK_WARDS } from '@/lib/fallback-data';
-import { StationCard } from '@/components/StationCard';
+import { AppHeader } from '@/components/AppHeader';
+import { AppInstallBanner } from '@/components/AppInstallHub';
+import { PaginatedStationsSection } from '@/components/PaginatedStationsSection';
 
 export const revalidate = 900;
 
@@ -43,49 +45,54 @@ export default async function WardSeoPage({ params }: WardPageProps) {
   const jsonLd = buildWardSeoJsonLd({ ward, stations });
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-16">
+    <div className="min-h-[100dvh] pb-16">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: safeJsonLdString(jsonLd) }}
       />
 
-      <header className="bg-surface-night text-white">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4">
-          <Link href="/" className="inline-flex items-center gap-2 text-sm font-bold text-teal-300">
-            <ArrowLeft className="h-4 w-4" /> Trợ lý Giọng nói
-          </Link>
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-station-verified px-3 py-1.5 text-xs font-extrabold text-white"
-          >
-            <Mic className="h-3.5 w-3.5" /> Nói tìm Trạm ngay
-          </Link>
-        </div>
-      </header>
+      <AppHeader active="wards" subtitle={`${ward.name} • ${ward.province_name}`} />
 
-      <main className="mx-auto max-w-5xl space-y-8 px-4 pt-6">
-        <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
-          <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-3 py-1 text-xs font-bold text-station-verified">
-            <MapPin className="h-3.5 w-3.5" /> Trạm Dân Sinh • {ward.province_name}
-          </span>
-          <h1 className="mt-3 text-2xl font-black text-slate-950 sm:text-3xl">
+      <main className="mx-auto max-w-6xl space-y-6 px-3 pt-5 sm:px-4">
+        <section className="glass-panel rounded-[30px] p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1 text-xs font-extrabold text-teal-800 shadow-xs">
+              <MapPin className="h-3.5 w-3.5 text-luminous-violet" /> Trạm Dân Sinh •{' '}
+              {ward.province_name}
+            </span>
+            <Link
+              href="/"
+              className="btn-luminous-violet inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-extrabold"
+            >
+              <Mic className="h-3.5 w-3.5" /> Nói tìm Trạm ngay
+            </Link>
+          </div>
+
+          <h1 className="mt-3 text-2xl font-black tracking-tight text-slate-950 sm:text-3xl">
             {ward.name}, {ward.province_name}
           </h1>
-          <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm">
-            <h2 className="text-xs font-extrabold uppercase tracking-wide text-slate-500">
+
+          <div className="glass-row mt-4 rounded-[22px] p-4 text-sm">
+            <h2 className="text-[11px] font-black uppercase tracking-wider text-slate-500">
               Tra cứu quy đổi địa chỉ cũ – mới
             </h2>
-            <p className="mt-1.5 font-bold text-slate-900">
+            <p className="mt-1.5 font-extrabold text-slate-950">
               Địa bàn trước sáp nhập:{' '}
-              <span className="text-station-verified">{ward.legacy_names.join(' • ')}</span>
+              <span className="text-luminous-violet">{ward.legacy_names.join(' • ')}</span>
             </p>
-            {ward.merger_note && <p className="mt-1.5 text-xs text-slate-600">{ward.merger_note}</p>}
+            {ward.merger_note && (
+              <p className="mt-1.5 text-xs font-medium text-slate-600">{ward.merger_note}</p>
+            )}
           </div>
         </section>
 
-        <section className="space-y-4">
-          <h2 className="flex items-center gap-2 text-lg font-extrabold text-slate-900">
-            <Wrench className="h-5 w-5 text-station-verified" />
+        <AppInstallBanner />
+
+        <section className="glass-panel space-y-4 rounded-[28px] p-5 sm:p-6">
+          <h2 className="flex items-center gap-2 text-base font-black text-slate-950 sm:text-lg">
+            <span className="icon-orb-violet flex h-8 w-8 items-center justify-center rounded-full">
+              <Wrench className="h-4 w-4 text-luminous-violet" />
+            </span>
             6 Nhóm Dịch Vụ Thiết Yếu tại {ward.name}
           </h2>
           <div className="flex flex-wrap gap-2">
@@ -93,23 +100,19 @@ export default async function WardSeoPage({ params }: WardPageProps) {
               <Link
                 key={cat.id}
                 href={`/dich-vu/${cat.slug}/${ward.province_slug}/${ward.slug}`}
-                className="rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-800 hover:border-station-verified hover:text-station-verified"
+                className="btn-luminous-pearl rounded-full px-3.5 py-2 text-xs font-extrabold"
               >
                 {cat.label}
               </Link>
             ))}
           </div>
 
-          <div className="grid gap-3 md:grid-cols-2">
-            {stations.slice(0, 6).map((st) => (
-              <StationCard key={st.id} station={st} />
-            ))}
-          </div>
+          <PaginatedStationsSection stations={stations} />
         </section>
 
         {neighborWards.length > 0 && (
-          <section className="rounded-2xl border border-slate-200 bg-white p-5">
-            <h2 className="text-xs font-extrabold uppercase tracking-wide text-slate-500">
+          <section className="glass-card rounded-[24px] p-5">
+            <h2 className="text-xs font-black uppercase tracking-wider text-slate-500">
               Phường/xã lân cận tại {ward.province_name}
             </h2>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -117,7 +120,7 @@ export default async function WardSeoPage({ params }: WardPageProps) {
                 <Link
                   key={nw.id}
                   href={`/dia-phuong/${nw.province_slug}/${nw.slug}`}
-                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:border-station-verified"
+                  className="btn-luminous-pearl rounded-full px-3.5 py-1.5 text-xs font-extrabold"
                 >
                   {nw.name}
                 </Link>

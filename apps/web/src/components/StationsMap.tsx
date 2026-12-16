@@ -84,8 +84,8 @@ export function StationsMap({
           'circle-color': [
             'case',
             ['==', ['get', 'tier'], 'verified_anchor'],
-            '#0F766E',
-            '#D97706',
+            '#0D9488',
+            '#F59E0B',
           ],
           'circle-stroke-width': 3,
           'circle-stroke-color': '#FFFFFF',
@@ -103,9 +103,9 @@ export function StationsMap({
         source: 'tramds-v2-gaps',
         paint: {
           'circle-radius': ['+', 10, ['min', 14, ['*', ['get', 'demand_count'], 3]]],
-          'circle-color': '#DC2626',
-          'circle-opacity': 0.55,
-          'circle-stroke-width': 2,
+          'circle-color': '#EC4899',
+          'circle-opacity': 0.62,
+          'circle-stroke-width': 2.5,
           'circle-stroke-color': '#FFFFFF',
         },
       });
@@ -164,13 +164,12 @@ export function StationsMap({
     map.easeTo({ center: [center.lng, center.lat], duration: 500 });
   }, [center.lat, center.lng, ready]);
 
-  // Draggable Anchor Pin for Admin Portal Tab 2
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready || !anchorPickMode) return;
     const coords = pickedCoords ?? center;
     if (!markerRef.current) {
-      const m = new maplibregl.Marker({ color: '#DC2626', draggable: true })
+      const m = new maplibregl.Marker({ color: '#7C3AED', draggable: true })
         .setLngLat([coords.lng, coords.lat])
         .addTo(map);
       m.on('dragend', () => {
@@ -187,28 +186,37 @@ export function StationsMap({
     return (
       <div
         data-testid="map-fallback-box"
-        className={`flex ${heightClass} flex-col items-center justify-center rounded-2xl border border-slate-200 bg-slate-100 p-4 text-center text-xs text-slate-600`}
+        className={`glass-card flex ${heightClass} flex-col items-center justify-center rounded-[24px] p-4 text-center text-xs font-semibold text-slate-600`}
       >
-        <MapPin className="mb-1 h-5 w-5 text-station-verified" />
-        Đang hiển thị danh sách Trạm tại ({center.lat.toFixed(4)}, {center.lng.toFixed(4)}) —
+        <div className="icon-orb-aqua mb-2 flex h-10 w-10 items-center justify-center rounded-full">
+          <MapPin className="h-5 w-5 text-teal-700" />
+        </div>
+        Đang hiển thị danh sách Trạm tại ({center.lat.toFixed(4)}, {center.lng.toFixed(4)}) —{' '}
         {stations.length} Trạm.
       </div>
     );
   }
 
   return (
-    <div className={`relative overflow-hidden rounded-2xl border border-slate-200 ${heightClass}`}>
-      <div ref={containerRef} data-testid="stations-map-canvas" className="h-full w-full" />
-      <div className="pointer-events-none absolute left-2.5 top-2.5 flex flex-wrap gap-1.5 rounded-xl bg-white/95 px-2.5 py-1.5 text-[11px] font-bold shadow">
-        <span className="inline-flex items-center gap-1 text-station-verified">
-          <span className="h-2.5 w-2.5 rounded-full bg-station-verified" /> Tầng 1 Xác thực
+    <div className={`glass-panel relative overflow-hidden rounded-[26px] p-1.5 ${heightClass}`}>
+      <div
+        ref={containerRef}
+        data-testid="stations-map-canvas"
+        className="h-full w-full overflow-hidden rounded-[20px]"
+      />
+      <div className="glass-row pointer-events-none absolute left-4 top-4 flex flex-wrap gap-2 rounded-full px-3 py-1.5 text-[11px] font-extrabold">
+        <span className="inline-flex items-center gap-1.5 text-teal-800">
+          <span className="h-2.5 w-2.5 rounded-full bg-teal-500 shadow-[0_0_8px_#14B8A6]" /> Tầng 1
+          Xác thực
         </span>
-        <span className="inline-flex items-center gap-1 text-amber-700">
-          <span className="h-2.5 w-2.5 rounded-full bg-station-community" /> Tầng 2 Tham khảo
+        <span className="inline-flex items-center gap-1.5 text-amber-800">
+          <span className="h-2.5 w-2.5 rounded-full bg-amber-500 shadow-[0_0_8px_#F59E0B]" /> Tầng 2
+          Tham khảo
         </span>
         {demandGaps.length > 0 && (
-          <span className="inline-flex items-center gap-1 text-red-600">
-            <span className="h-2.5 w-2.5 rounded-full bg-red-600" /> Nhu cầu trống
+          <span className="inline-flex items-center gap-1.5 text-pink-700">
+            <span className="h-2.5 w-2.5 rounded-full bg-pink-500 shadow-[0_0_8px_#EC4899]" /> Nhu
+            cầu trống
           </span>
         )}
       </div>

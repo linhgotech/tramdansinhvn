@@ -2,10 +2,270 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --canvas-bg: #eef2fa;
+  --ink-primary: #0f172a;
+  --ink-secondary: #334155;
+  --violet-start: #9333ea;
+  --violet-end: #6d28d9;
+  --aqua-start: #2dd4bf;
+  --aqua-end: #0d9488;
+  --rose-accent: #f472b6;
+}
+
 html,
 body {
   min-height: 100%;
-  background-color: #f8fafc;
-  color: #0f172a;
+  color: var(--ink-primary);
+  background-color: var(--canvas-bg);
+  background-image:
+    radial-gradient(at 8% 6%, rgba(251, 207, 232, 0.58) 0px, transparent 46%),
+    radial-gradient(at 92% 10%, rgba(196, 181, 253, 0.44) 0px, transparent 44%),
+    radial-gradient(at 86% 88%, rgba(153, 246, 228, 0.52) 0px, transparent 48%),
+    radial-gradient(at 14% 84%, rgba(224, 231, 255, 0.56) 0px, transparent 46%),
+    linear-gradient(145deg, #f8f1f6 0%, #eef2fb 48%, #e6f3f6 100%);
+  background-attachment: fixed;
   -webkit-tap-highlight-color: transparent;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+}
+
+/* Safe-area helpers for Mobile/Tablet standalone PWA */
+.pb-safe {
+  padding-bottom: max(0.85rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+@layer components {
+  /* Primary Crystal Frost Panel (matches TidyTacts outer frosted frame) */
+  .glass-panel {
+    background: linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.84) 0%,
+      rgba(255, 255, 255, 0.62) 100%
+    );
+    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    border: 1px solid rgba(255, 255, 255, 0.88);
+    box-shadow:
+      0 22px 48px -16px rgba(91, 66, 158, 0.15),
+      0 6px 18px -6px rgba(15, 23, 42, 0.05),
+      inset 0 1.5px 1.5px rgba(255, 255, 255, 0.96);
+  }
+
+  /* Nested Frosted Card / Bento Tile */
+  .glass-card {
+    background: linear-gradient(
+      150deg,
+      rgba(255, 255, 255, 0.88) 0%,
+      rgba(252, 250, 255, 0.7) 100%
+    );
+    backdrop-filter: blur(18px) saturate(155%);
+    -webkit-backdrop-filter: blur(18px) saturate(155%);
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    box-shadow:
+      0 14px 32px -14px rgba(91, 66, 158, 0.14),
+      0 3px 10px -3px rgba(15, 23, 42, 0.05),
+      inset 0 1px 1.5px rgba(255, 255, 255, 0.96);
+  }
+
+  /* Horizontal Luminous Glass Row (reference checklist strip) */
+  .glass-row {
+    background: linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.88) 0%,
+      rgba(255, 255, 255, 0.68) 100%
+    );
+    backdrop-filter: blur(16px) saturate(150%);
+    -webkit-backdrop-filter: blur(16px) saturate(150%);
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    box-shadow:
+      0 8px 22px -10px rgba(91, 66, 158, 0.14),
+      inset 0 1px 1px rgba(255, 255, 255, 0.96);
+  }
+
+  /* Iridescent Goal / Highlight Banner (matches bottom "Our Goal" card) */
+  .banner-iridescent {
+    background: linear-gradient(
+      112deg,
+      rgba(251, 207, 232, 0.82) 0%,
+      rgba(216, 180, 254, 0.78) 48%,
+      rgba(153, 246, 228, 0.84) 100%
+    );
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    box-shadow:
+      0 18px 36px -14px rgba(124, 58, 237, 0.2),
+      inset 0 1.5px 1.5px rgba(255, 255, 255, 0.92);
+  }
+
+  /* Luminous Primary Violet Pill Button */
+  .btn-luminous-violet {
+    background: linear-gradient(135deg, #a855f7 0%, #7c3aed 52%, #6d28d9 100%);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.42);
+    box-shadow:
+      0 12px 26px -6px rgba(124, 58, 237, 0.48),
+      inset 0 1.5px 1px rgba(255, 255, 255, 0.45);
+    transition: transform 140ms ease, box-shadow 160ms ease, filter 160ms ease;
+  }
+  .btn-luminous-violet:hover:not(:disabled) {
+    filter: brightness(1.04);
+    box-shadow:
+      0 14px 30px -6px rgba(124, 58, 237, 0.56),
+      inset 0 1.5px 1px rgba(255, 255, 255, 0.55);
+  }
+  .btn-luminous-violet:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  /* Luminous Secondary Aqua-Teal Pill Button */
+  .btn-luminous-aqua {
+    background: linear-gradient(135deg, #2dd4bf 0%, #14b8a6 48%, #0d9488 100%);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.46);
+    box-shadow:
+      0 12px 26px -6px rgba(13, 148, 136, 0.44),
+      inset 0 1.5px 1px rgba(255, 255, 255, 0.48);
+    transition: transform 140ms ease, box-shadow 160ms ease, filter 160ms ease;
+  }
+  .btn-luminous-aqua:hover:not(:disabled) {
+    filter: brightness(1.03);
+    box-shadow:
+      0 14px 30px -6px rgba(13, 148, 136, 0.52),
+      inset 0 1.5px 1px rgba(255, 255, 255, 0.55);
+  }
+  .btn-luminous-aqua:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  /* Luminous Rose-Pink Emergency / Recording Pill Button */
+  .btn-luminous-rose {
+    background: linear-gradient(135deg, #f472b6 0%, #ec4899 52%, #db2777 100%);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.46);
+    box-shadow:
+      0 12px 26px -6px rgba(236, 72, 153, 0.48),
+      inset 0 1.5px 1px rgba(255, 255, 255, 0.48);
+    transition: transform 140ms ease, box-shadow 160ms ease, filter 160ms ease;
+  }
+
+  /* Luminous Amber Pill Button (Tier 2 Community Call) */
+  .btn-luminous-amber {
+    background: linear-gradient(135deg, #fbbf24 0%, #f59e0b 52%, #d97706 100%);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    box-shadow:
+      0 10px 22px -6px rgba(217, 119, 6, 0.4),
+      inset 0 1.5px 1px rgba(255, 255, 255, 0.5);
+    transition: transform 140ms ease, box-shadow 160ms ease, filter 160ms ease;
+  }
+
+  /* Frosted Pearl White Pill Button ("Team Check" style) */
+  .btn-luminous-pearl {
+    background: linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.96) 0%,
+      rgba(244, 241, 255, 0.82) 100%
+    );
+    color: #0f172a;
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    box-shadow:
+      0 8px 20px -8px rgba(91, 66, 158, 0.16),
+      inset 0 1px 1.5px rgba(255, 255, 255, 1);
+    transition: transform 140ms ease, box-shadow 160ms ease, border-color 160ms ease;
+  }
+  .btn-luminous-pearl:hover:not(:disabled) {
+    border-color: rgba(168, 85, 247, 0.4);
+    box-shadow:
+      0 10px 24px -8px rgba(124, 58, 237, 0.22),
+      inset 0 1px 1.5px rgba(255, 255, 255, 1);
+  }
+  .btn-luminous-pearl:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  /* Crystal Glass Input Field */
+  .glass-input {
+    background: rgba(255, 255, 255, 0.84);
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    color: #0f172a;
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  }
+  .glass-input:focus {
+    background: rgba(255, 255, 255, 0.98);
+    border-color: #7c3aed;
+    box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.16);
+    outline: none;
+  }
+
+  /* Glowing Left Icon Orb (reference checklist rows) */
+  .icon-orb-violet {
+    background: radial-gradient(
+      circle at 35% 30%,
+      rgba(255, 255, 255, 0.95) 0%,
+      rgba(233, 213, 255, 0.82) 58%,
+      rgba(244, 114, 182, 0.25) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    box-shadow: 0 4px 16px -2px rgba(168, 85, 247, 0.32);
+  }
+
+  .icon-orb-aqua {
+    background: radial-gradient(
+      circle at 35% 30%,
+      rgba(255, 255, 255, 0.95) 0%,
+      rgba(204, 251, 241, 0.88) 60%,
+      rgba(45, 212, 191, 0.28) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    box-shadow: 0 4px 16px -2px rgba(20, 184, 166, 0.32);
+  }
+
+  .icon-orb-amber {
+    background: radial-gradient(
+      circle at 35% 30%,
+      rgba(255, 255, 255, 0.95) 0%,
+      rgba(254, 243, 199, 0.92) 62%,
+      rgba(245, 158, 11, 0.26) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    box-shadow: 0 4px 14px -2px rgba(217, 119, 6, 0.28);
+  }
+
+  /* Minimalist Circular Glass Icon Button (top-right × / action button) */
+  .glass-circle-btn {
+    background: rgba(255, 255, 255, 0.72);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    color: #0f172a;
+    box-shadow: 0 6px 16px -6px rgba(91, 66, 158, 0.2);
+    transition: all 140ms ease;
+  }
+  .glass-circle-btn:hover {
+    background: rgba(255, 255, 255, 0.96);
+    border-color: rgba(124, 58, 237, 0.35);
+    color: #6d28d9;
+  }
+}
+
+/* Custom sleek thin scrollbars matching Crystal Frost */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.35);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(124, 58, 237, 0.28);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(124, 58, 237, 0.48);
 }
