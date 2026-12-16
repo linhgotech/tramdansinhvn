@@ -4,6 +4,7 @@
 -- ============================================================================
 
 -- 1. Enable RLS on ALL 11 tramds_* tables
+SET search_path TO public, extensions;
 ALTER TABLE public.tramds_provinces ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tramds_wards ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tramds_iot_stations ENABLE ROW LEVEL SECURITY;

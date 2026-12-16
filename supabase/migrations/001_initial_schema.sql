@@ -4,9 +4,10 @@
 -- other projects sharing the same Supabase PostgreSQL database.
 -- ============================================================================
 
--- 1. Required Extensions
+-- 1. Required Extensions (Supabase installs extensions into `extensions` schema)
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS postgis;
+SET search_path TO public, extensions;
 
 -- 2. Helper Trigger Function: keep updated_at fresh
 CREATE OR REPLACE FUNCTION public.tramds_set_updated_at()
@@ -23,6 +24,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.tramds_sync_location_geog()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, extensions
 AS $$
 BEGIN
   IF NEW.lat IS NOT NULL AND NEW.lng IS NOT NULL THEN
@@ -35,6 +37,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.tramds_sync_ward_geom()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public, extensions
 AS $$
 BEGIN
   IF NEW.center_lat IS NOT NULL AND NEW.center_lng IS NOT NULL THEN

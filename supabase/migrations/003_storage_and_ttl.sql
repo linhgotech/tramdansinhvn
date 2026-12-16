@@ -30,8 +30,7 @@ CREATE POLICY "tramds_incidents_bucket_anon_upload"
   TO anon, authenticated
   WITH CHECK (
     bucket_id = 'tramds-incidents'
-    AND (storage.foldername(name))[1] = 'reports'
-    AND LOWER(storage.extension(name)) = 'webp'
+    AND LOWER(name) LIKE 'reports/%.webp'
   );
 
 -- Deletes/updates on storage.objects are strictly reserved for service_role TTL cron

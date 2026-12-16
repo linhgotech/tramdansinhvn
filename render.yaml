@@ -10,7 +10,7 @@ services:
     region: singapore
     autoDeploy: true
     healthCheckPath: /api/v1/health
-    buildCommand: npm ci && npm run build:shared && npm run build:api
+    buildCommand: npm ci --include=dev && npm run build:shared && npm run build:api
     startCommand: npm run start --workspace=@tram-dan-sinh/api
     envVars:
       - key: NODE_ENV
@@ -24,7 +24,7 @@ services:
       - key: DEMO_MODE
         value: "false"
       - key: CORS_ALLOWED_ORIGINS
-        value: https://tramdansinh.vn,https://www.tramdansinh.vn
+        value: https://tramdansinh.vn,https://www.tramdansinh.vn,https://tramdansinhvn.vercel.app,https://tramdansinhvn-*.vercel.app
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY

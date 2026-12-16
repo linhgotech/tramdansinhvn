@@ -40,17 +40,25 @@ export async function buildApp(env: AppEnv): Promise<FastifyInstance> {
     crossOriginResourcePolicy: { policy: 'cross-origin' },
   });
 
-  // 2. Strict CORS Whitelist
+  // 2. Strict CORS Whitelist (supports exact origins + safe prefix-wildcard preview domains)
+  const matchesAllowedOrigin = (origin: string): boolean => {
+    for (const pattern of env.allowedOriginsList) {
+      if (pattern === origin) return true;
+      if (pattern.includes('*')) {
+        const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[a-zA-Z0-9-]+');
+        if (new RegExp(`^${escaped}$`).test(origin)) return true;
+      }
+    }
+    return env.NODE_ENV !== 'production' && origin.startsWith('http://localhost:');
+  };
+
   await app.register(cors, {
     origin: (origin, cb) => {
       if (!origin) {
         cb(null, true);
         return;
       }
-      const isAllowed =
-        env.allowedOriginsList.includes(origin) ||
-        (env.NODE_ENV !== 'production' && origin.startsWith('http://localhost:'));
-      cb(null, isAllowed);
+      cb(null, matchesAllowedOrigin(origin));
     },
     methods: ['GET', 'POST', 'OPTIONS'],
     allowedHeaders: [

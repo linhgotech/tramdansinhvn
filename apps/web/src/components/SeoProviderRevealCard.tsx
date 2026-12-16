@@ -9,6 +9,7 @@ import {
 import { BadgeCheck, Clock, Loader2, MapPin, MessageCircle, Phone, Star } from 'lucide-react';
 import { formatDistanceVi, formatPriceRange } from '@/lib/device';
 import { postRevealPhone } from '@/lib/api-client';
+import { TurnstileChallenge } from './TurnstileChallenge';
 
 interface SeoProviderRevealCardProps {
   provider: ProviderPublicRecord;
@@ -16,16 +17,15 @@ interface SeoProviderRevealCardProps {
 
 export function SeoProviderRevealCard({ provider }: SeoProviderRevealCardProps) {
   const [loading, setLoading] = useState(false);
+  const [showChallenge, setShowChallenge] = useState(false);
   const [revealed, setRevealed] = useState<RevealPhoneResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const handleReveal = async () => {
+  const executeReveal = async (token: string) => {
     setLoading(true);
+    setShowChallenge(false);
     setError(null);
     try {
-      const token = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
-        ? `client-turnstile-${Date.now()}`
-        : `dev-turnstile-${Date.now()}`;
       const res = await postRevealPhone(provider.id, { turnstileToken: token });
       setRevealed(res);
     } catch (err) {
@@ -33,6 +33,15 @@ export function SeoProviderRevealCard({ provider }: SeoProviderRevealCardProps) 
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleReveal = () => {
+    setError(null);
+    if (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim()) {
+      setShowChallenge(true);
+      return;
+    }
+    void executeReveal(`dev-turnstile-${Date.now()}`);
   };
 
   const cat = SERVICE_BY_ID[provider.service_category];
@@ -84,22 +93,33 @@ export function SeoProviderRevealCard({ provider }: SeoProviderRevealCardProps) 
       {error && <p className="mt-2 text-xs font-semibold text-red-600">{error}</p>}
 
       {!revealed ? (
-        <button
-          type="button"
-          onClick={() => void handleReveal()}
-          disabled={loading}
-          className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-radar-safe px-4 py-2 text-xs font-extrabold text-white shadow hover:bg-teal-800 disabled:opacity-60"
-        >
-          {loading ? (
-            <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Đang mở số bảo mật...
-            </>
-          ) : (
-            <>
-              <Phone className="h-3.5 w-3.5" /> Hiện số ({provider.phone_masked}) &amp; Gọi ngay
-            </>
+        <>
+          <button
+            type="button"
+            onClick={handleReveal}
+            disabled={loading}
+            className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-radar-safe px-4 py-2 text-xs font-extrabold text-white shadow hover:bg-teal-800 disabled:opacity-60"
+          >
+            {loading ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Đang mở số bảo mật...
+              </>
+            ) : (
+              <>
+                <Phone className="h-3.5 w-3.5" /> Hiện số ({provider.phone_masked}) &amp; Gọi ngay
+              </>
+            )}
+          </button>
+          {showChallenge && (
+            <TurnstileChallenge
+              onToken={(token) => void executeReveal(token)}
+              onError={(msg) => {
+                setShowChallenge(false);
+                setError(msg);
+              }}
+            />
           )}
-        </button>
+        </>
       ) : (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2">
           <span className="text-base font-black text-slate-950">{revealed.phone}</span>

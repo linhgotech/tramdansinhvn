@@ -1,0 +1,127 @@
+name: Auto-Sync & Deploy (Supabase + Render + Vercel + Zero-Trust Audit)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/**'
+      - 'packages/**'
+      - 'apps/**'
+      - 'render.yaml'
+  workflow_dispatch:
+    inputs:
+      run_can_tho_seed:
+        description: 'Nạp dữ liệu mẫu TP. Cần Thơ (can_tho_seed.sql — idempotent)'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: deploy-sync-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  supabase-sync:
+    name: 1. Sync PostGIS Migrations to Supabase (tramds_*)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client (psql)
+        if: ${{ secrets.SUPABASE_DB_URL != '' }}
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Apply idempotent tramds_* SQL migrations
+        if: ${{ secrets.SUPABASE_DB_URL != '' }}
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          echo "Applying 001_initial_schema.sql..."
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/001_initial_schema.sql
+          echo "Applying 002_rls_and_rpc.sql..."
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/002_rls_and_rpc.sql
+          echo "Applying 003_storage_and_ttl.sql..."
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/003_storage_and_ttl.sql
+
+      - name: Optional — Seed TP. Cần Thơ dataset
+        if: ${{ secrets.SUPABASE_DB_URL != '' && github.event.inputs.run_can_tho_seed == 'true' }}
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          echo "Applying can_tho_seed.sql..."
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f supabase/seed/can_tho_seed.sql
+
+      - name: Skip notice when SUPABASE_DB_URL is not configured yet
+        if: ${{ secrets.SUPABASE_DB_URL == '' }}
+        run: echo "SUPABASE_DB_URL secret chưa được khai báo trên GitHub -> bỏ qua auto-migrate DB."
+
+  render-sync:
+    name: 2. Trigger & Verify Render Backend API
+    needs: [supabase-sync]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Trigger Render Deploy Hook
+        if: ${{ secrets.RENDER_DEPLOY_HOOK_URL != '' }}
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          curl --fail --silent --show-error -X POST "$RENDER_DEPLOY_HOOK_URL"
+          echo "Triggered Render deployment hook."
+
+      - name: Wait & Verify GET /api/v1/health on Render
+        if: ${{ secrets.RENDER_API_URL != '' }}
+        env:
+          RENDER_API_URL: ${{ secrets.RENDER_API_URL }}
+        run: |
+          URL="${RENDER_API_URL%/}/api/v1/health"
+          echo "Polling $URL ..."
+          for i in $(seq 1 18); do
+            RESP=$(curl -sS --max-time 25 "$URL" || true)
+            echo "Attempt $i: $RESP"
+            if echo "$RESP" | grep -q '"status":"ok"'; then
+              echo "Render API is healthy!"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "WARNING: Render API did not return status=ok within timeout (may still be building)."
+          exit 1
+
+  vercel-sync:
+    name: 3. Trigger & Verify Vercel Frontend PWA + SEO
+    needs: [render-sync]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Trigger Vercel Deploy Hook
+        if: ${{ secrets.VERCEL_DEPLOY_HOOK_URL != '' }}
+        env:
+          VERCEL_DEPLOY_HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
+        run: |
+          curl --fail --silent --show-error -X POST "$VERCEL_DEPLOY_HOOK_URL"
+          echo "Triggered Vercel deployment hook."
+
+      - name: Checkout & Run Live Post-Deploy Zero-Trust Verification
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify live Supabase RLS + Render API + Vercel SEO
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          RENDER_API_URL: ${{ secrets.RENDER_API_URL }}
+          VERCEL_WEB_URL: ${{ secrets.VERCEL_WEB_URL }}
+        run: |
+          if [ -z "$RENDER_API_URL" ] && [ -z "$VERCEL_WEB_URL" ] && [ -z "$SUPABASE_URL" ]; then
+            echo "Chưa khai báo URL/Secrets trên GitHub -> bỏ qua live smoke check."
+            exit 0
+          fi
+          sleep 20
+          node scripts/verify-live-deployment.mjs

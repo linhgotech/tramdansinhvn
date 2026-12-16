@@ -25,6 +25,7 @@ import {
 import { formatDistanceVi, formatPriceRange } from '@/lib/device';
 import { postProviderReview, postRevealPhone } from '@/lib/api-client';
 import { EMERGENCY_HOTLINES_CAN_THO } from '@/lib/fallback-data';
+import { TurnstileChallenge } from './TurnstileChallenge';
 
 interface ProvidersDrawerProps {
   open: boolean;
@@ -58,6 +59,7 @@ export function ProvidersDrawer({
   onRetry,
 }: ProvidersDrawerProps) {
   const [revealingId, setRevealingId] = useState<string | null>(null);
+  const [challengeProviderId, setChallengeProviderId] = useState<string | null>(null);
   const [revealedMap, setRevealedMap] = useState<Record<string, RevealPhoneResponse>>({});
   const [revealError, setRevealError] = useState<Record<string, string>>({});
 
@@ -74,15 +76,11 @@ export function ProvidersDrawer({
 
   if (!open) return null;
 
-  const handleRevealPhone = async (providerId: string) => {
+  const executeRevealPhone = async (providerId: string, turnstileToken: string) => {
     setRevealingId(providerId);
+    setChallengeProviderId(null);
     setRevealError((prev) => ({ ...prev, [providerId]: '' }));
     try {
-      const turnstileToken =
-        process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY
-          ? `client-turnstile-${Date.now()}`
-          : `dev-turnstile-${Date.now()}`;
-
       const result = await postRevealPhone(providerId, {
         turnstileToken,
         callerLat: userCoords.lat,
@@ -99,6 +97,15 @@ export function ProvidersDrawer({
     } finally {
       setRevealingId(null);
     }
+  };
+
+  const handleRevealPhone = (providerId: string) => {
+    setRevealError((prev) => ({ ...prev, [providerId]: '' }));
+    if (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim()) {
+      setChallengeProviderId(providerId);
+      return;
+    }
+    void executeRevealPhone(providerId, `dev-turnstile-${Date.now()}`);
   };
 
   const handleSubmitReview = async (e: FormEvent, providerId: string) => {
@@ -347,24 +354,35 @@ export function ProvidersDrawer({
 
                   {/* Protected Reveal-Phone Action */}
                   {!revealed ? (
-                    <button
-                      type="button"
-                      data-testid="reveal-phone-btn"
-                      disabled={isRevealing}
-                      onClick={() => void handleRevealPhone(provider.id)}
-                      className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-radar-safe px-4 py-2.5 text-sm font-extrabold text-white shadow transition hover:bg-teal-800 disabled:opacity-60"
-                    >
-                      {isRevealing ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" /> Đang xác thực &amp; mở số...
-                        </>
-                      ) : (
-                        <>
-                          <Phone className="h-4 w-4" /> Hiện số ({provider.phone_masked}) &amp; Gọi
-                          ngay
-                        </>
+                    <>
+                      <button
+                        type="button"
+                        data-testid="reveal-phone-btn"
+                        disabled={isRevealing}
+                        onClick={() => handleRevealPhone(provider.id)}
+                        className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-radar-safe px-4 py-2.5 text-sm font-extrabold text-white shadow transition hover:bg-teal-800 disabled:opacity-60"
+                      >
+                        {isRevealing ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" /> Đang xác thực &amp; mở số...
+                          </>
+                        ) : (
+                          <>
+                            <Phone className="h-4 w-4" /> Hiện số ({provider.phone_masked}) &amp; Gọi
+                            ngay
+                          </>
+                        )}
+                      </button>
+                      {challengeProviderId === provider.id && (
+                        <TurnstileChallenge
+                          onToken={(token) => void executeRevealPhone(provider.id, token)}
+                          onError={(msg) => {
+                            setChallengeProviderId(null);
+                            setRevealError((prev) => ({ ...prev, [provider.id]: msg }));
+                          }}
+                        />
                       )}
-                    </button>
+                    </>
                   ) : (
                     <div className="mt-3 space-y-2 rounded-xl border border-teal-200 bg-teal-50/70 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">

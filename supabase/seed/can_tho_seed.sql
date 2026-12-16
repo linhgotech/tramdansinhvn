@@ -4,6 +4,8 @@
 -- Toàn bộ bảng tuân thủ tiếp đầu ngữ `tramds_`
 -- ============================================================================
 
+SET search_path TO public, extensions;
+
 -- 1. Seed 34 tỉnh/thành phố (tổng 3.321 đơn vị hành chính cấp xã/phường)
 INSERT INTO public.tramds_provinces (code, slug, name, region, center_lat, center_lng, ward_count, is_phase1_launch)
 VALUES
