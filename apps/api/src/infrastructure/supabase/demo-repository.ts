@@ -1,749 +1,451 @@
 import crypto from 'node:crypto';
 import {
-  applyConsensusVote,
-  calculateDecayedConfidence,
   calculateDistanceMeters,
-  CONFIDENCE_THRESHOLDS,
-  type ConfirmIncidentInput,
-  type CreateIncidentInput,
-  type CreatePartnerLeadInput,
-  type CreateReviewInput,
-  type IncidentPublicRecord,
-  type IoTIngestInput,
-  type NearbyIncidentsQuery,
-  type NearbyProvidersQuery,
-  type ProviderPublicRecord,
-  type ProviderReviewRecord,
-  type WardRecord,
+  computeStationMatchRank,
+  computeStationTrustScore,
+  type AdminProfileRecord,
+  type AdminPromoteCandidateInput,
+  type AdminUpdateCandidateInput,
+  type AdminUpdateStationAnchorInput,
+  type CreateStationReviewInput,
+  type DemandGapHotspotRecord,
+  type MatchStationsQuery,
+  type RootAdminUpsertProfileInput,
+  type SourceCandidateRecord,
+  type StationCategoryId,
+  type StationPublicRecord,
+  type StationReviewRecord,
+  type UrgencyLevel,
 } from '@tram-dan-sinh/shared';
 import { AppError } from '../../domain/errors.js';
 import type {
   CallSessionRecord,
-  ConfirmIncidentResult,
-  IoTStationAuthRecord,
-  ProviderSensitiveRecord,
-  PurgeExpiredResult,
-  TramdsRepository,
+  ReputationSweepResult,
+  StationSensitiveRecord,
+  SystemTelemetryStats,
+  TramdsV2Repository,
 } from '../../domain/repository.js';
-import { sha256Hex } from '../crypto/phone-cipher.js';
 
-interface InternalIncident extends IncidentPublicRecord {
-  base_confidence: number;
-  image_path: string | null;
-  image_purged_at: string | null;
-  iot_station_id: string | null;
-  reporter_device_hash: string;
-}
-
-interface InternalProvider extends ProviderPublicRecord {
+interface InternalStation extends StationPublicRecord {
   phone_encrypted: string;
-  status: string;
+  owner_user_id: string | null;
+  created_at: string;
+  total_calls: number;
 }
 
 /**
- * Local Development / CI In-Memory Repository pre-seeded with the exact
- * TP. Cần Thơ dataset and AES-256-GCM encrypted phones (mirrors `can_tho_seed.sql`).
- * Strictly forbidden when NODE_ENV === 'production'.
+ * Local Dev / CI In-Memory V2.0 Repository mirroring `supabase/seed/can_tho_seed.sql` 1:1.
+ * Strictly disabled when NODE_ENV === 'production'.
  */
-export class DemoTramdsRepository implements TramdsRepository {
-  private readonly incidents = new Map<string, InternalIncident>();
-  private readonly votes = new Set<string>();
-  private readonly providers = new Map<string, InternalProvider>();
+export class DemoTramdsV2Repository implements TramdsV2Repository {
+  private readonly stations = new Map<string, InternalStation>();
+  private readonly candidates = new Map<string, SourceCandidateRecord>();
   private readonly callSessions = new Map<string, CallSessionRecord>();
-  private readonly reviews = new Map<string, ProviderReviewRecord[]>();
-  private readonly iotStations = new Map<string, IoTStationAuthRecord>();
-  private readonly wards: Array<WardRecord & { province_slug: string; province_name: string }> = [];
+  private readonly reviews = new Map<string, StationReviewRecord[]>();
+  private readonly claims: Array<{ id: string; station_id: string; status: string }> = [];
+  private readonly unmetDemands: Array<{
+    id: string;
+    category: StationCategoryId;
+    raw_need: string;
+    ward_name: string;
+    province_slug: string;
+    lat: number;
+    lng: number;
+    created_at: string;
+  }> = [];
+  private readonly admins = new Map<string, AdminProfileRecord>();
 
   constructor() {
     this.seedCanTho();
   }
 
   private seedCanTho(): void {
-    const now = Date.now();
-    const iso = (offsetMins: number) => new Date(now + offsetMins * 60_000).toISOString();
+    const nowIso = new Date().toISOString();
+    const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
 
-    const seedStations: IoTStationAuthRecord[] = [
-      {
-        id: '10000000-0000-4000-8000-000000000001',
-        station_code: 'CT-NK-01',
-        name: 'Trạm IoT Bến Ninh Kiều — Hai Bà Trưng',
-        ward_id: '20000000-0000-4000-8000-000000000001',
-        road_name: 'Đường Hai Bà Trưng (gần cầu đi bộ Ninh Kiều)',
-        lat: 10.0329,
-        lng: 105.7885,
-        warning_threshold_cm: 10,
-        danger_threshold_cm: 20,
-        critical_threshold_cm: 35,
-        api_key_hash: sha256Hex('dev-iot-key-CT-NK-01'),
-        hmac_secret_ref: 'IOT_HMAC_SECRET_DEFAULT',
-        status: 'active',
-      },
-      {
-        id: '10000000-0000-4000-8000-000000000002',
-        station_code: 'CT-BT-02',
-        name: 'Trạm IoT Cách Mạng Tháng 8 — Cầu Bình Thủy',
-        ward_id: '20000000-0000-4000-8000-000000000005',
-        road_name: 'Đường Cách Mạng Tháng 8 (đoạn gần cầu Bình Thủy)',
-        lat: 10.0642,
-        lng: 105.7634,
-        warning_threshold_cm: 10,
-        danger_threshold_cm: 20,
-        critical_threshold_cm: 35,
-        api_key_hash: sha256Hex('dev-iot-key-CT-BT-02'),
-        hmac_secret_ref: 'IOT_HMAC_SECRET_DEFAULT',
-        status: 'active',
-      },
-    ];
-    for (const s of seedStations) this.iotStations.set(s.station_code, s);
-
-    const seedIncidents: InternalIncident[] = [
-      {
-        id: '30000000-0000-4000-8000-000000000001',
-        category: 'flood',
-        severity: 3,
-        title: 'Ngập sâu 41cm đường Cách Mạng Tháng 8 đoạn cầu Bình Thủy',
-        description:
-          'Nước triều cường sông Hậu dâng tràn mặt đường dài ~400m, nhiều xe tay ga chết máy. Xác thực từ cảm biến IoT CT-BT-02.',
-        lat: 10.0642,
-        lng: 105.7634,
-        address_text: 'Đường Cách Mạng Tháng 8, Phường Bình Thủy, TP. Cần Thơ',
-        ward_id: '20000000-0000-4000-8000-000000000005',
-        image_url: null,
-        image_path: null,
-        image_purged_at: null,
-        base_confidence: 98,
-        confidence_score: 98,
-        live_confidence_score: 98,
-        confirmations_count: 14,
-        denials_count: 0,
-        status: 'active',
-        source_type: 'iot_sensor',
-        iot_station_id: '10000000-0000-4000-8000-000000000002',
-        reporter_device_hash: 'system_iot_ct_bt_02',
-        water_depth_cm: 41,
-        last_confirmed_at: iso(-3),
-        expires_at: iso(240),
-        created_at: iso(-25),
-      },
-      {
-        id: '30000000-0000-4000-8000-000000000002',
-        category: 'flood',
-        severity: 2,
-        title: 'Ngập nửa bánh ngã tư Mậu Thân — Nguyễn Văn Cừ',
-        description:
-          'Nước dâng từ cống thoát nước khoảng 22–28cm, xe máy di chuyển sát dải phân cách giữa vẫn qua chậm được.',
-        lat: 10.0398,
-        lng: 105.7712,
-        address_text: 'Ngã tư Mậu Thân - Nguyễn Văn Cừ, Phường Tân An, TP. Cần Thơ',
-        ward_id: '20000000-0000-4000-8000-000000000002',
-        image_url: null,
-        image_path: null,
-        image_purged_at: null,
-        base_confidence: 84,
-        confidence_score: 84,
-        live_confidence_score: 84,
-        confirmations_count: 7,
-        denials_count: 0,
-        status: 'active',
-        source_type: 'community',
-        iot_station_id: null,
-        reporter_device_hash: 'seed_device_cantho_01',
-        water_depth_cm: 25,
-        last_confirmed_at: iso(-12),
-        expires_at: iso(180),
-        created_at: iso(-30),
-      },
-      {
-        id: '30000000-0000-4000-8000-000000000003',
-        category: 'flood',
-        severity: 2,
-        title: 'Ngập 26cm đường Hai Bà Trưng — Bến Ninh Kiều',
-        description: 'Triều cường dâng tràn bờ kè Bến Ninh Kiều, nên đi vòng đường Ngô Quyền.',
-        lat: 10.0329,
-        lng: 105.7885,
-        address_text: 'Đường Hai Bà Trưng, Phường Ninh Kiều, TP. Cần Thơ',
-        ward_id: '20000000-0000-4000-8000-000000000001',
-        image_url: null,
-        image_path: null,
-        image_purged_at: null,
-        base_confidence: 96,
-        confidence_score: 96,
-        live_confidence_score: 96,
-        confirmations_count: 11,
-        denials_count: 0,
-        status: 'active',
-        source_type: 'iot_sensor',
-        iot_station_id: '10000000-0000-4000-8000-000000000001',
-        reporter_device_hash: 'system_iot_ct_nk_01',
-        water_depth_cm: 26.5,
-        last_confirmed_at: iso(-4),
-        expires_at: iso(180),
-        created_at: iso(-20),
-      },
-      {
-        id: '30000000-0000-4000-8000-000000000004',
-        category: 'flood',
-        severity: 1,
-        title: 'Ngập nhẹ 12cm đường Trần Hưng Đạo — Công viên Lưu Hữu Phước',
-        description: 'Nước mấp mé lề đường, xe máy đi chậm qua bình thường.',
-        lat: 10.0352,
-        lng: 105.7811,
-        address_text: 'Đường Trần Hưng Đạo, Phường Tân An, TP. Cần Thơ',
-        ward_id: '20000000-0000-4000-8000-000000000002',
-        image_url: null,
-        image_path: null,
-        image_purged_at: null,
-        base_confidence: 65,
-        confidence_score: 65,
-        live_confidence_score: 65,
-        confirmations_count: 3,
-        denials_count: 0,
-        status: 'active',
-        source_type: 'community',
-        iot_station_id: null,
-        reporter_device_hash: 'seed_device_cantho_03',
-        water_depth_cm: 12,
-        last_confirmed_at: iso(-18),
-        expires_at: iso(150),
-        created_at: iso(-32),
-      },
-      {
-        id: '30000000-0000-4000-8000-000000000005',
-        category: 'roadwork',
-        severity: 2,
-        title: 'Rào chắn nâng cấp cống thoát nước đường Trần Việt Châu',
-        description: 'Thi công hộp cống chiếm 1/2 mặt đường, giờ cao điểm dễ ùn tắc.',
-        lat: 10.0445,
-        lng: 105.7768,
-        address_text: 'Đường Trần Việt Châu, Phường Cái Khế, TP. Cần Thơ',
-        ward_id: '20000000-0000-4000-8000-000000000003',
-        image_url: null,
-        image_path: null,
-        image_purged_at: null,
-        base_confidence: 88,
-        confidence_score: 88,
-        live_confidence_score: 88,
-        confirmations_count: 6,
-        denials_count: 0,
-        status: 'active',
-        source_type: 'official',
-        iot_station_id: null,
-        reporter_device_hash: 'seed_official_cantho',
-        water_depth_cm: null,
-        last_confirmed_at: iso(-40),
-        expires_at: iso(1440),
-        created_at: iso(-120),
-      },
-    ];
-    for (const inc of seedIncidents) this.incidents.set(inc.id, inc);
-
-    const seedProviders: InternalProvider[] = [
+    const seedStations: InternalStation[] = [
       {
         id: '40000000-0000-4000-8000-000000000001',
-        slug: 'cuu-ho-xe-ngap-chu-tu-ninh-kieu',
-        display_name: 'Đội Cứu Hộ Xe Ngập Chú Tư — Ninh Kiều 24/7',
-        owner_name: 'Nguyễn Văn Tư',
-        service_category: 'flood_rescue',
-        secondary_categories: ['locksmith'],
-        address_text: '112 Đường 30 Tháng 4, Phường Ninh Kiều, TP. Cần Thơ',
+        slug: 'tram-cuu-ho-xe-chu-tu-ninh-kieu',
+        display_name: 'Trạm Cứu Hộ Xe Chú Tư — Ninh Kiều 24/7',
+        category: 'vehicle_rescue',
+        tier: 'verified_anchor',
+        status: 'active',
+        trust_score: 94,
+        monitoring_tier: 'cold',
+        anchor_mode: 'on_duty_enabled',
+        is_on_duty: true,
         lat: 10.0312,
         lng: 105.7815,
-        service_radius_km: 5,
+        address_text: '112 Đường 30 Tháng 4, Phường Ninh Kiều, TP. Cần Thơ',
+        service_radius_m: 5000,
+        operating_hours: { label: '24/7 (Trực chiến cả đêm)', open: '00:00', close: '23:59' },
+        is_late_night: true,
         price_min: 50000,
         price_max: 180000,
-        price_unit: 'VNĐ/lượt',
-        price_note: 'Sấy bugi, xả nước pô 50k–80k; thay nhớt chính hãng 120k–180k.',
+        price_note: 'Vá vỏ lưu động 50k; sấy bugi ngập nước 80k; thay nhớt 120k–180k.',
         phone_encrypted:
-          'v1:9fc707d547680c39afb2130e:9976b69015853b280191331d66cdd6b4:1efff3a9a8878c2fe6e6',
+          'v1:219a02fc896ce72a76e86c91:6b1613c7460638d644e405c20205fccf:7393ce53c8e83f4a5e95',
         phone_masked: '0907 *** 101',
-        zalo_enabled: true,
-        is_24_7: true,
-        operating_hours: '24/7 (Trực cả đêm triều cường)',
-        is_verified: true,
-        subscription_tier: 'verified_pro',
-        rating_avg: 4.92,
-        reviews_count: 47,
-        total_calls: 168,
-        response_time_mins: 12,
-        status: 'active',
+        source_origin: 'admin_verified',
+        owner_user_id: '00000000-0000-4000-8000-000000000101',
+        reviews_count: 42,
+        helpful_rate: 97.6,
+        total_calls: 155,
+        last_verified_at: daysAgo(5),
+        created_at: daysAgo(120),
       },
       {
         id: '40000000-0000-4000-8000-000000000002',
-        slug: 'tho-dien-nuoc-anh-hai-tan-an',
-        display_name: 'Tổ Thợ Điện Nước An Toàn Anh Hai',
-        owner_name: 'Lê Hoàng Hải',
-        service_category: 'plumbing_electrical',
-        secondary_categories: ['home_waterproofing'],
-        address_text: '68 Đường Mậu Thân, Phường Tân An, TP. Cần Thơ',
-        lat: 10.0381,
-        lng: 105.7749,
-        service_radius_km: 5,
-        price_min: 100000,
-        price_max: 350000,
-        price_unit: 'VNĐ/ca',
-        price_note: 'Khắc phục chập điện mùa ngập, thay CB chống giật, sửa máy bơm.',
-        phone_encrypted:
-          'v1:dca9fb77ac549605cb6f1ce5:645b9de2530ed2f42f5a35271e14f635:9fa41e2815f409ad8f80',
-        phone_masked: '0918 *** 303',
-        zalo_enabled: true,
-        is_24_7: true,
-        operating_hours: '06:00 - 23:30 (Hỗ trợ khẩn cấp 24/7)',
-        is_verified: true,
-        subscription_tier: 'verified_pro',
-        rating_avg: 4.9,
-        reviews_count: 39,
-        total_calls: 112,
-        response_time_mins: 18,
+        slug: 'tiem-sua-xe-anh-tuan-mau-than',
+        display_name: 'Tiệm Sửa Xe Anh Tuấn — Ngã Tư Mậu Thân',
+        category: 'vehicle_rescue',
+        tier: 'community_listed',
         status: 'active',
+        trust_score: 48,
+        monitoring_tier: 'hot',
+        anchor_mode: 'fixed',
+        is_on_duty: false,
+        lat: 10.0391,
+        lng: 105.7728,
+        address_text: '129 Mậu Thân, Phường Tân An, TP. Cần Thơ',
+        service_radius_m: 3000,
+        operating_hours: { label: '06:30 - 21:30' },
+        is_late_night: false,
+        price_min: 40000,
+        price_max: 150000,
+        price_note: 'Điểm tham khảo công khai OSM — hỏi rõ giá trước khi làm.',
+        phone_encrypted:
+          'v1:ff34a63128e8f3dbb662ec01:9aef92930e2220bc49cef30ad9d83cd7:7da56a626a54f8235351',
+        phone_masked: '0939 *** 202',
+        source_origin: 'osm_overpass',
+        owner_user_id: null,
+        reviews_count: 4,
+        helpful_rate: 85,
+        total_calls: 19,
+        last_verified_at: null,
+        created_at: daysAgo(20),
       },
       {
         id: '40000000-0000-4000-8000-000000000003',
-        slug: 'tho-khoa-24h-ninh-kieu-smartkey',
-        display_name: 'Thợ Khóa 24/7 Ninh Kiều — Smartkey & Cửa Cuốn',
-        owner_name: 'Huỳnh Quốc Bảo',
-        service_category: 'locksmith',
-        secondary_categories: [],
-        address_text: '84 Lý Tự Trọng, Phường Tân An, TP. Cần Thơ',
-        lat: 10.0358,
-        lng: 105.7841,
-        service_radius_km: 5,
-        price_min: 80000,
-        price_max: 300000,
-        price_unit: 'VNĐ/lần',
-        price_note: 'Mở khóa không phá ổ 80k–150k, làm lại Smartkey xe máy trong 15 phút.',
-        phone_encrypted:
-          'v1:54c11923b464082245c3ca57:be60b8fcfc8a28b8e9b49b7b746495fe:09bb013e1f77599fa781',
-        phone_masked: '0977 *** 505',
-        zalo_enabled: true,
-        is_24_7: true,
-        operating_hours: '24/7',
-        is_verified: true,
-        subscription_tier: 'verified_pro',
-        rating_avg: 4.95,
-        reviews_count: 52,
-        total_calls: 189,
-        response_time_mins: 10,
+        slug: 'tram-dien-nuoc-anh-hai-tan-an',
+        display_name: 'Tổ Thợ Điện Nước & Điện Lạnh Anh Hai',
+        category: 'electrical_ac',
+        tier: 'verified_anchor',
         status: 'active',
+        trust_score: 91,
+        monitoring_tier: 'cold',
+        anchor_mode: 'on_duty_enabled',
+        is_on_duty: true,
+        lat: 10.0381,
+        lng: 105.7749,
+        address_text: '68 Đường Mậu Thân, Phường Tân An, TP. Cần Thơ',
+        service_radius_m: 6000,
+        operating_hours: { label: '06:00 - 23:30 (Hỗ trợ khẩn cấp 24/7)' },
+        is_late_night: true,
+        price_min: 100000,
+        price_max: 380000,
+        price_note: 'Xử lý chập điện nhảy CB 100k–200k; vệ sinh máy lạnh 150k/bộ.',
+        phone_encrypted:
+          'v1:6160e7a9bd23a1d9ae4d69db:89ed7d8781df5e150e963125c805b1ec:4b38b9579317ec3e4356',
+        phone_masked: '0918 *** 303',
+        source_origin: 'admin_verified',
+        owner_user_id: null,
+        reviews_count: 36,
+        helpful_rate: 94.4,
+        total_calls: 118,
+        last_verified_at: daysAgo(4),
+        created_at: daysAgo(90),
       },
       {
         id: '40000000-0000-4000-8000-000000000004',
-        slug: 'nha-thuoc-truc-dem-ninh-kieu',
-        display_name: 'Nhà Thuốc Trực Đêm 24h — Đường Nguyễn Trãi',
-        owner_name: 'DS. Trần Ngọc Mai',
-        service_category: 'night_pharmacy',
-        secondary_categories: [],
-        address_text: '42 Nguyễn Trãi, Phường Ninh Kiều, TP. Cần Thơ',
-        lat: 10.0338,
-        lng: 105.7862,
-        service_radius_km: 5,
-        price_min: 15000,
-        price_max: 500000,
-        price_unit: 'VNĐ/đơn',
-        price_note: 'Trực dược sĩ 24/7, thuốc cảm mưa, sơ cứu & sát trùng lội nước.',
-        phone_encrypted:
-          'v1:cab0bcfe7dceb6446d6f077a:2a653586e2c63b7aba91b8fbc1f4c3a8:7d73445da84b0cd85ea6',
-        phone_masked: '0949 *** 909',
-        zalo_enabled: true,
-        is_24_7: true,
-        operating_hours: 'Mở cửa 24/7',
-        is_verified: true,
-        subscription_tier: 'hyperlocal_ads',
-        rating_avg: 4.94,
-        reviews_count: 63,
-        total_calls: 210,
-        response_time_mins: 10,
+        slug: 'tram-tho-khoa-smartkey-ninh-kieu',
+        display_name: 'Trạm Thợ Khóa 24/7 Ninh Kiều — Smartkey & Cửa Cuốn',
+        category: 'lock_drain',
+        tier: 'verified_anchor',
         status: 'active',
+        trust_score: 95,
+        monitoring_tier: 'cold',
+        anchor_mode: 'on_duty_enabled',
+        is_on_duty: true,
+        lat: 10.0358,
+        lng: 105.7841,
+        address_text: '84 Lý Tự Trọng, Phường Tân An, TP. Cần Thơ',
+        service_radius_m: 6000,
+        operating_hours: { label: '24/7 — Có mặt sau 15 phút' },
+        is_late_night: true,
+        price_min: 80000,
+        price_max: 300000,
+        price_note: 'Mở khóa không phá ổ 80k–150k; làm lại Smartkey tận nơi.',
+        phone_encrypted:
+          'v1:e4dd94823d13d4d4d73ad3d9:2784ab8acd57e950d4ce75286e1624cd:47c9bcba2cd922a7f601',
+        phone_masked: '0977 *** 505',
+        source_origin: 'admin_verified',
+        owner_user_id: null,
+        reviews_count: 49,
+        helpful_rate: 98,
+        total_calls: 174,
+        last_verified_at: daysAgo(3),
+        created_at: daysAgo(110),
       },
       {
         id: '40000000-0000-4000-8000-000000000005',
-        slug: 'dien-lanh-thanh-dat-cai-khe',
-        display_name: 'Điện Lạnh Thành Đạt Cần Thơ',
-        owner_name: 'Phạm Thành Đạt',
-        service_category: 'ac_repair',
-        secondary_categories: ['plumbing_electrical'],
-        address_text: '19 Trần Phú, Phường Cái Khế, TP. Cần Thơ',
-        lat: 10.0448,
-        lng: 105.7852,
-        service_radius_km: 6,
-        price_min: 150000,
-        price_max: 450000,
-        price_unit: 'VNĐ/máy',
-        price_note: 'Vệ sinh máy lạnh 150k/bộ, kiểm tra rò gas miễn phí, bảo hành 6 tháng.',
-        phone_encrypted:
-          'v1:9cc13790b026176e81661dd1:3d404f3c56d013dff69408f8d2bc4f3a:a3dbf531f5006879b0f4',
-        phone_masked: '0907 *** 404',
-        zalo_enabled: true,
-        is_24_7: false,
-        operating_hours: '07:30 - 20:30',
-        is_verified: true,
-        subscription_tier: 'verified_basic',
-        rating_avg: 4.8,
-        reviews_count: 26,
-        total_calls: 73,
-        response_time_mins: 25,
+        slug: 'nha-thuoc-truc-dem-nguyen-trai',
+        display_name: 'Nhà Thuốc Trực Đêm 24h — Nguyễn Trãi Ninh Kiều',
+        category: 'night_pharmacy',
+        tier: 'verified_anchor',
         status: 'active',
+        trust_score: 96,
+        monitoring_tier: 'cold',
+        anchor_mode: 'on_duty_enabled',
+        is_on_duty: true,
+        lat: 10.0338,
+        lng: 105.7862,
+        address_text: '42 Nguyễn Trãi, Phường Ninh Kiều, TP. Cần Thơ',
+        service_radius_m: 5000,
+        operating_hours: { label: 'Mở cửa 24/7 — Có dược sĩ trực đêm' },
+        is_late_night: true,
+        price_min: 15000,
+        price_max: 300000,
+        price_note: 'Thuốc hạ sốt, cảm cúm, sát trùng & sơ cứu niêm yết giá hộp.',
+        phone_encrypted:
+          'v1:4396e253f87db97e27a10ec8:daf9145168b2737ae6d2ce1a7ba6f22c:a430a3e16419e7874ac4',
+        phone_masked: '0949 *** 707',
+        source_origin: 'admin_verified',
+        owner_user_id: null,
+        reviews_count: 58,
+        helpful_rate: 98.3,
+        total_calls: 224,
+        last_verified_at: daysAgo(2),
+        created_at: daysAgo(140),
       },
       {
         id: '40000000-0000-4000-8000-000000000006',
-        slug: 'thong-cong-sach-tay-do',
-        display_name: 'Dịch Vụ Thông Cống & Hút Hầm Cầu Tây Đô',
-        owner_name: 'Võ Minh Quân',
-        service_category: 'drain_septic',
-        secondary_categories: [],
-        address_text: '156 Đường 3 Tháng 2, Phường An Bình, TP. Cần Thơ',
-        lat: 10.0192,
-        lng: 105.7641,
-        service_radius_km: 8,
-        price_min: 200000,
-        price_max: 750000,
-        price_unit: 'VNĐ/lượt',
-        price_note: 'Máy lò xo không đục phá, xử lý trào ngược cống triều cường.',
-        phone_encrypted:
-          'v1:d24370cf5b3602c666b6453f:618c0056b202aea88be42a5194e3274d:730bab4f0cacad46b09f',
-        phone_masked: '0913 *** 606',
-        zalo_enabled: true,
-        is_24_7: true,
-        operating_hours: '06:00 - 22:00 (Khẩn cấp 24/7)',
-        is_verified: true,
-        subscription_tier: 'verified_basic',
-        rating_avg: 4.76,
-        reviews_count: 19,
-        total_calls: 64,
-        response_time_mins: 25,
+        slug: 'tram-gas-nuoc-hung-phu-nam-long',
+        display_name: 'Đại Lý Gas An Toàn & Nước 20L Hưng Phú',
+        category: 'gas_water_essentials',
+        tier: 'verified_anchor',
         status: 'active',
+        trust_score: 89,
+        monitoring_tier: 'cold',
+        anchor_mode: 'on_duty_enabled',
+        is_on_duty: true,
+        lat: 10.0195,
+        lng: 105.7901,
+        address_text: 'KDC Nam Long, Phường Hưng Phú, TP. Cần Thơ',
+        service_radius_m: 5000,
+        operating_hours: { label: '06:30 - 21:30 — Giao trong 15 phút' },
+        is_late_night: false,
+        price_min: 25000,
+        price_max: 440000,
+        price_note: 'Nước bình 20L chính hãng 25k–65k; đổi gas kiểm tra rò van.',
+        phone_encrypted:
+          'v1:4777b0cbbf7d58dc5d3fb046:a44d88d1c5e69941a849c0f4827e93ce:a4eb1682c2e6d7b97d00',
+        phone_masked: '0909 *** 909',
+        source_origin: 'admin_verified',
+        owner_user_id: null,
+        reviews_count: 33,
+        helpful_rate: 93.9,
+        total_calls: 132,
+        last_verified_at: daysAgo(7),
+        created_at: daysAgo(100),
       },
       {
         id: '40000000-0000-4000-8000-000000000007',
-        slug: 'dai-ly-gas-nuoc-uong-hung-phu',
-        display_name: 'Đại Lý Gas An Toàn & Nước Tinh Khiết Hưng Phú',
-        owner_name: 'Nguyễn Thị Hồng',
-        service_category: 'gas_water_delivery',
-        secondary_categories: [],
-        address_text: 'KDC Nam Long, Phường Hưng Phú, TP. Cần Thơ',
-        lat: 10.0195,
-        lng: 105.7901,
-        service_radius_km: 4,
-        price_min: 25000,
-        price_max: 440000,
-        price_unit: 'VNĐ/bình',
-        price_note: 'Giao nước 20L trong 15 phút; đổi gas chính hãng kiểm tra van dây.',
-        phone_encrypted:
-          'v1:87c1faf430ff9dec5aab38f6:1f61e7101d47421b5f77b3b246b3f2c1:17d45685077a5766d1ef',
-        phone_masked: '0909 *** 707',
-        zalo_enabled: true,
-        is_24_7: false,
-        operating_hours: '06:30 - 21:00',
-        is_verified: true,
-        subscription_tier: 'hyperlocal_ads',
-        rating_avg: 4.88,
-        reviews_count: 41,
-        total_calls: 145,
-        response_time_mins: 15,
+        slug: 'chao-nong-hu-tieu-dem-ninh-kieu',
+        display_name: 'Quán Hủ Tiếu & Cháo Nóng Mở Khuya — Đề Thám',
+        category: 'late_night_food_services',
+        tier: 'verified_anchor',
         status: 'active',
-      },
-      {
-        id: '40000000-0000-4000-8000-000000000008',
-        slug: 'chong-dot-nang-nen-can-tho',
-        display_name: 'Đội Sửa Nhà, Chống Dột & Gờ Chắn Triều Miền Tây',
-        owner_name: 'Đặng Văn Long',
-        service_category: 'home_waterproofing',
-        secondary_categories: ['plumbing_electrical'],
-        address_text: '92 Quốc lộ 1A, Phường Cái Răng, TP. Cần Thơ',
-        lat: 10.0056,
-        lng: 105.7621,
-        service_radius_km: 10,
-        price_min: 300000,
-        price_max: 2200000,
-        price_unit: 'VNĐ/hạng mục',
-        price_note: 'Chống dột mái tôn, lắp cửa chắn triều cường tháo lắp nhanh.',
+        trust_score: 88,
+        monitoring_tier: 'stable',
+        anchor_mode: 'on_duty_enabled',
+        is_on_duty: true,
+        lat: 10.0321,
+        lng: 105.7854,
+        address_text: '55 Đề Thám, Phường Ninh Kiều, TP. Cần Thơ',
+        service_radius_m: 4000,
+        operating_hours: { label: '18:00 - 03:30 sáng' },
+        is_late_night: true,
+        price_min: 30000,
+        price_max: 65000,
+        price_note: 'Phục vụ ăn đêm, cháo nóng người bệnh & giao quanh Ninh Kiều.',
         phone_encrypted:
-          'v1:9867bf5a2770c3fe1cfe1281:c08b659a88a9c3af35d9a7aa30d4800b:7f063f2f7c1de734ae31',
-        phone_masked: '0938 *** 808',
-        zalo_enabled: true,
-        is_24_7: false,
-        operating_hours: '07:00 - 19:00',
-        is_verified: true,
-        subscription_tier: 'verified_basic',
-        rating_avg: 4.82,
-        reviews_count: 15,
-        total_calls: 48,
-        response_time_mins: 35,
-        status: 'active',
+          'v1:8a4adfb9431acc4564c192d9:05a8821fdd3f419fc7a7d89f08d36b5f:889d74e70edbeff5eb52',
+        phone_masked: '0919 *** 111',
+        source_origin: 'admin_verified',
+        owner_user_id: null,
+        reviews_count: 27,
+        helpful_rate: 92.6,
+        total_calls: 89,
+        last_verified_at: daysAgo(8),
+        created_at: daysAgo(85),
       },
     ];
-    for (const p of seedProviders) this.providers.set(p.id, p);
+    for (const s of seedStations) this.stations.set(s.id, s);
 
-    this.wards.push(
+    const seedCandidates: SourceCandidateRecord[] = [
       {
-        id: '20000000-0000-4000-8000-000000000001',
-        province_id: '00000000-0000-4000-8000-000000000001',
+        id: '60000000-0000-4000-8000-000000000001',
+        display_name: 'Cứu Hộ Ô Tô & Vá Vỏ Lưu Động Võ Văn Kiệt',
+        category: 'vehicle_rescue',
         province_slug: 'can-tho',
-        province_name: 'TP. Cần Thơ',
-        code: 'CT-NK-01',
-        slug: 'phuong-ninh-kieu',
-        name: 'Phường Ninh Kiều',
-        ward_type: 'Phường',
-        legacy_names: ['Phường Tân An (cũ)', 'Phường Thới Bình', 'Phường Xuân Khánh'],
-        legacy_district: 'Quận Ninh Kiều (cũ)',
-        merger_note: 'Trung tâm Bến Ninh Kiều – Tân An – Xuân Khánh – Thới Bình.',
-        center_lat: 10.0342,
-        center_lng: 105.7876,
-        flood_risk_level: 3,
-        emergency_contacts: [
-          { label: 'Điện lực Ninh Kiều (EVNSPC)', phone: '19001006' },
-          { label: 'Cấp nước Cần Thơ', phone: '02923821711' },
-        ],
+        address_text: 'Đường Võ Văn Kiệt gần sân bay Cần Thơ',
+        lat: 10.0582,
+        lng: 105.7341,
+        phone_masked: '0907 *** 881',
+        source_type: 'admin_quick_import',
+        source_url: 'https://openstreetmap.org',
+        raw_excerpt: 'Bà con nhóm Cần Thơ khen anh thợ vá vỏ đêm đường Võ Văn Kiệt làm nhanh, không hét giá.',
+        feedback_positive_count: 14,
+        feedback_negative_count: 0,
+        ai_feedback_summary: 'Phản hồi rất tích cực (14 khen, 0 chê) — đề xuất ưu tiên liên hệ lên Tầng 1.',
+        status: 'pending',
+        admin_notes: 'Khu vực Long Tuyền đang thiếu Trạm Tầng 1 cứu hộ xe.',
+        created_at: nowIso,
       },
       {
-        id: '20000000-0000-4000-8000-000000000002',
-        province_id: '00000000-0000-4000-8000-000000000001',
+        id: '60000000-0000-4000-8000-000000000002',
+        display_name: 'Nhà Thuốc Gia Đình An Khánh 24h',
+        category: 'night_pharmacy',
         province_slug: 'can-tho',
-        province_name: 'TP. Cần Thơ',
-        code: 'CT-NK-02',
-        slug: 'phuong-tan-an',
-        name: 'Phường Tân An',
-        ward_type: 'Phường',
-        legacy_names: ['Phường An Cư', 'Phường An Nghiệp', 'Phường An Hội', 'Phường An Hòa'],
-        legacy_district: 'Quận Ninh Kiều (cũ)',
-        merger_note: 'Quy đổi từ Phường An Cư, An Nghiệp, An Hội, An Hòa (Mậu Thân – Trần Hưng Đạo).',
-        center_lat: 10.0368,
-        center_lng: 105.7782,
-        flood_risk_level: 3,
-        emergency_contacts: [{ label: 'Điện lực Ninh Kiều', phone: '19001006' }],
+        address_text: 'Đường Nguyễn Văn Cừ gần BV ĐH Y Dược',
+        lat: 10.0161,
+        lng: 105.7542,
+        phone_masked: 'Chưa xác minh',
+        source_type: 'osm_overpass',
+        source_url: 'https://www.openstreetmap.org',
+        raw_excerpt: 'amenity=pharmacy, opening_hours=24/7',
+        feedback_positive_count: 6,
+        feedback_negative_count: 0,
+        ai_feedback_summary: 'Nguồn công khai OSM hợp lệ, cần Admin gọi xác nhận giờ trực đêm.',
+        status: 'watching',
+        admin_notes: 'Chờ xác minh dược sĩ trực sau 23h.',
+        created_at: nowIso,
+      },
+    ];
+    for (const c of seedCandidates) this.candidates.set(c.id, c);
+
+    this.unmetDemands.push(
+      {
+        id: '70000000-0000-4000-8000-000000000001',
+        category: 'vehicle_rescue',
+        raw_need: 'Xe tay ga bể bánh đoạn Võ Văn Kiệt gần sân bay Cần Thơ lúc 22h',
+        ward_name: 'Phường Long Tuyền',
+        province_slug: 'can-tho',
+        lat: 10.0569,
+        lng: 105.7312,
+        created_at: nowIso,
       },
       {
-        id: '20000000-0000-4000-8000-000000000005',
-        province_id: '00000000-0000-4000-8000-000000000001',
+        id: '70000000-0000-4000-8000-000000000002',
+        category: 'lock_drain',
+        raw_need: 'Quên chìa khóa cửa nhà ở khu Bình Thủy tối muộn',
+        ward_name: 'Phường Bình Thủy',
         province_slug: 'can-tho',
-        province_name: 'TP. Cần Thơ',
-        code: 'CT-BT-01',
-        slug: 'phuong-binh-thuy',
-        name: 'Phường Bình Thủy',
-        ward_type: 'Phường',
-        legacy_names: ['Phường Bình Thủy (cũ)', 'Phường Bùi Hữu Nghĩa', 'Phường An Thới'],
-        legacy_district: 'Quận Bình Thủy (cũ)',
-        merger_note: 'Trục Cách Mạng Tháng 8 — cầu Bình Thủy thường ngập khi triều vượt BĐ III.',
-        center_lat: 10.0685,
-        center_lng: 105.7589,
-        flood_risk_level: 3,
-        emergency_contacts: [{ label: 'Điện lực Bình Thủy', phone: '19001006' }],
+        lat: 10.0692,
+        lng: 105.7574,
+        created_at: nowIso,
       },
     );
+
+    this.admins.set('00000000-0000-4000-8000-000000000099', {
+      user_id: '00000000-0000-4000-8000-000000000099',
+      email: 'root@tramdansinh.vn',
+      full_name: 'Root Admin Trạm Dân Sinh',
+      role: 'root_admin',
+      assigned_province_slugs: ['*'],
+      is_active: true,
+    });
+    this.admins.set('00000000-0000-4000-8000-000000000098', {
+      user_id: '00000000-0000-4000-8000-000000000098',
+      email: 'admin.cantho@tramdansinh.vn',
+      full_name: 'Admin Địa bàn TP. Cần Thơ',
+      role: 'local_admin',
+      assigned_province_slugs: ['can-tho'],
+      is_active: true,
+    });
   }
 
   async pingHealth(): Promise<{ ok: boolean; latencyMs: number; mode: 'demo' }> {
     return { ok: true, latencyMs: 1, mode: 'demo' };
   }
 
-  async getNearbyIncidents(query: NearbyIncidentsQuery): Promise<IncidentPublicRecord[]> {
-    const now = new Date();
-    const results: IncidentPublicRecord[] = [];
+  async matchNearbyStations(query: MatchStationsQuery): Promise<StationPublicRecord[]> {
+    const vnHour = (new Date().getUTCHours() + 7) % 24;
+    const isNightHour = vnHour >= 21 || vnHour < 6;
+    const results: StationPublicRecord[] = [];
 
-    for (const item of this.incidents.values()) {
-      if (item.status !== 'active') continue;
-      if (new Date(item.expires_at).getTime() <= now.getTime()) continue;
-      if (query.category && item.category !== query.category) continue;
+    for (const s of this.stations.values()) {
+      if (s.status !== 'active') continue;
+      if (query.category && s.category !== query.category) continue;
+      const dist = calculateDistanceMeters(query.lat, query.lng, s.lat, s.lng);
+      if (dist > query.maxRadiusMeters) continue;
 
-      const dist = calculateDistanceMeters(query.lat, query.lng, item.lat, item.lng);
-      if (dist > query.radiusMeters) continue;
-
-      const liveScore = calculateDecayedConfidence({
-        baseConfidence: item.base_confidence,
-        lastConfirmedAt: item.last_confirmed_at,
-        now,
-        category: item.category,
-        severity: item.severity,
+      const rank = computeStationMatchRank({
+        tier: s.tier,
+        isOnDuty: s.is_on_duty,
+        isLateNight: s.is_late_night,
+        trustScore: s.trust_score,
+        distanceMeters: dist,
+        serviceRadiusMeters: s.service_radius_m,
+        urgency: query.urgency,
+        isNightHour,
       });
 
-      if (liveScore < CONFIDENCE_THRESHOLDS.MIN_VISIBLE) continue;
-
-      results.push({
-        id: item.id,
-        category: item.category,
-        severity: item.severity,
-        title: item.title,
-        description: item.description,
-        lat: item.lat,
-        lng: item.lng,
-        address_text: item.address_text,
-        ward_id: item.ward_id,
-        image_url: item.image_url,
-        confidence_score: item.confidence_score,
-        live_confidence_score: liveScore,
-        confirmations_count: item.confirmations_count,
-        denials_count: item.denials_count,
-        status: item.status,
-        source_type: item.source_type,
-        water_depth_cm: item.water_depth_cm,
-        distance_meters: dist,
-        last_confirmed_at: item.last_confirmed_at,
-        expires_at: item.expires_at,
-        created_at: item.created_at,
-      });
+      const { phone_encrypted: _p, owner_user_id: _o, created_at: _c, total_calls: _tc, ...pub } = s;
+      results.push({ ...pub, distance_meters: dist, match_rank_score: rank });
     }
 
-    return results.sort(
-      (a, b) =>
-        b.severity - a.severity ||
-        b.live_confidence_score - a.live_confidence_score ||
-        (a.distance_meters ?? 0) - (b.distance_meters ?? 0),
-    );
-  }
-
-  async createIncident(
-    input: CreateIncidentInput & {
-      baseConfidence: number;
-      expiresAt: string;
-      sourceType?: 'community' | 'iot_sensor' | 'official';
-      iotStationId?: string | null;
-      waterDepthCm?: number | null;
-    },
-  ): Promise<IncidentPublicRecord> {
-    const nowIso = new Date().toISOString();
-    const id = crypto.randomUUID();
-    const created: InternalIncident = {
-      id,
-      category: input.category,
-      severity: input.severity,
-      title: input.title,
-      description: input.description ?? '',
-      lat: input.lat,
-      lng: input.lng,
-      address_text: input.addressText ?? '',
-      ward_id: input.wardId ?? null,
-      image_url: input.imageUrl ?? null,
-      image_path: input.imagePath ?? null,
-      image_purged_at: null,
-      base_confidence: input.baseConfidence,
-      confidence_score: input.baseConfidence,
-      live_confidence_score: input.baseConfidence,
-      confirmations_count: 1,
-      denials_count: 0,
-      status: 'active',
-      source_type: input.sourceType ?? 'community',
-      iot_station_id: input.iotStationId ?? null,
-      reporter_device_hash: input.deviceHash,
-      water_depth_cm: input.waterDepthCm ?? null,
-      last_confirmed_at: nowIso,
-      expires_at: input.expiresAt,
-      created_at: nowIso,
-    };
-    this.incidents.set(id, created);
-    return created;
-  }
-
-  async confirmIncident(
-    incidentId: string,
-    input: ConfirmIncidentInput,
-  ): Promise<ConfirmIncidentResult> {
-    const inc = this.incidents.get(incidentId);
-    if (!inc) {
-      throw new AppError(404, 'INCIDENT_NOT_FOUND', 'Không tìm thấy điểm sự cố.');
-    }
-    if (inc.status !== 'active') {
-      throw new AppError(400, 'INCIDENT_NOT_ACTIVE', 'Điểm sự cố này đã kết thúc hoặc đã rút nước.');
-    }
-
-    const voteKey = `${incidentId}:${input.deviceHash}`;
-    if (this.votes.has(voteKey)) {
-      throw new AppError(409, 'ALREADY_VOTED', 'Thiết bị của bạn đã xác nhận điểm sự cố này rồi.');
-    }
-
-    const dist =
-      input.voterLat !== undefined && input.voterLng !== undefined
-        ? calculateDistanceMeters(inc.lat, inc.lng, input.voterLat, input.voterLng)
-        : null;
-
-    const prev = inc.confidence_score;
-    const outcome = applyConsensusVote({
-      baseConfidence: inc.base_confidence,
-      lastConfirmedAt: inc.last_confirmed_at,
-      category: inc.category,
-      severity: inc.severity,
-      voteType: input.voteType,
-      distanceMeters: dist,
-    });
-
-    this.votes.add(voteKey);
-    inc.base_confidence = outcome.newConfidence;
-    inc.confidence_score = outcome.newConfidence;
-    inc.live_confidence_score = outcome.newConfidence;
-    inc.status = outcome.nextStatus;
-    if (input.voteType === 'confirm') {
-      inc.confirmations_count += 1;
-      inc.last_confirmed_at = new Date().toISOString();
-      if (outcome.shouldExtendExpiry) {
-        const minExpiry = Date.now() + 60 * 60_000;
-        inc.expires_at = new Date(
-          Math.max(new Date(inc.expires_at).getTime(), minExpiry),
-        ).toISOString();
-      }
-    } else {
-      inc.denials_count += 1;
-    }
-
-    return {
-      incident_id: inc.id,
-      previous_score: prev,
-      new_confidence_score: inc.confidence_score,
-      new_status: inc.status,
-      confirmations_count: inc.confirmations_count,
-      denials_count: inc.denials_count,
-      applied_weight: outcome.weight,
-      distance_meters: dist,
-    };
-  }
-
-  async getNearbyProviders(query: NearbyProvidersQuery): Promise<ProviderPublicRecord[]> {
-    const tierOrder: Record<ProviderPublicRecord['subscription_tier'], number> = {
-      hyperlocal_ads: 1,
-      verified_pro: 2,
-      verified_basic: 3,
-      free: 4,
-    };
-
-    const items: ProviderPublicRecord[] = [];
-    for (const p of this.providers.values()) {
-      if (p.status !== 'active') continue;
-      if (query.verifiedOnly && !p.is_verified) continue;
-      if (
-        query.category &&
-        p.service_category !== query.category &&
-        !p.secondary_categories.includes(query.category)
-      ) {
-        continue;
-      }
-      const dist = calculateDistanceMeters(query.lat, query.lng, p.lat, p.lng);
-      if (dist > query.radiusMeters) continue;
-
-      const { phone_encrypted: _secret, status: _st, ...safeProvider } = p;
-      items.push({ ...safeProvider, distance_meters: dist });
-    }
-
-    return items
+    return results
       .sort(
         (a, b) =>
-          tierOrder[a.subscription_tier] - tierOrder[b.subscription_tier] ||
-          Number(b.is_verified) - Number(a.is_verified) ||
+          (b.match_rank_score ?? 0) - (a.match_rank_score ?? 0) ||
           (a.distance_meters ?? 0) - (b.distance_meters ?? 0),
       )
       .slice(0, query.limit);
   }
 
-  async getProviderSensitiveById(providerId: string): Promise<ProviderSensitiveRecord | null> {
-    const p = this.providers.get(providerId);
-    if (!p) return null;
+  async logVoiceRequest(): Promise<void> {
+    // No-op in memory demo
+  }
+
+  async logUnmetDemand(params: {
+    category: StationCategoryId;
+    rawNeed: string;
+    lat: number;
+    lng: number;
+    urgency: UrgencyLevel;
+    deviceHash: string;
+  }): Promise<{ id: string }> {
+    const id = crypto.randomUUID();
+    this.unmetDemands.unshift({
+      id,
+      category: params.category,
+      raw_need: params.rawNeed,
+      ward_name: 'TP. Cần Thơ (GPS mới)',
+      province_slug: 'can-tho',
+      lat: params.lat,
+      lng: params.lng,
+      created_at: new Date().toISOString(),
+    });
+    return { id };
+  }
+
+  async getStationSensitiveById(stationId: string): Promise<StationSensitiveRecord | null> {
+    const s = this.stations.get(stationId);
+    if (!s) return null;
     return {
-      id: p.id,
-      display_name: p.display_name,
-      phone_encrypted: p.phone_encrypted,
-      zalo_enabled: p.zalo_enabled,
-      status: p.status,
+      id: s.id,
+      display_name: s.display_name,
+      phone_encrypted: s.phone_encrypted,
+      status: s.status,
+      owner_user_id: s.owner_user_id,
     };
   }
 
   async createCallSession(params: {
-    providerId: string;
+    stationId: string;
     deviceHash: string;
     ipHash: string;
     callerLat?: number;
@@ -755,14 +457,14 @@ export class DemoTramdsRepository implements TramdsRepository {
     const id = crypto.randomUUID();
     this.callSessions.set(id, {
       id,
-      provider_id: params.providerId,
+      station_id: params.stationId,
       device_hash: params.deviceHash,
       review_token_hash: params.reviewTokenHash,
       review_submitted: false,
       expires_at: params.expiresAt,
     });
-    const p = this.providers.get(params.providerId);
-    if (p) p.total_calls += 1;
+    const st = this.stations.get(params.stationId);
+    if (st) st.total_calls += 1;
     return { id };
   }
 
@@ -771,133 +473,298 @@ export class DemoTramdsRepository implements TramdsRepository {
   }
 
   async createVerifiedReview(
-    providerId: string,
-    input: CreateReviewInput,
-  ): Promise<ProviderReviewRecord> {
+    stationId: string,
+    input: CreateStationReviewInput,
+  ): Promise<{
+    review: StationReviewRecord;
+    newTrustScore: number;
+    newMonitoringTier: 'hot' | 'stable' | 'cold';
+  }> {
     const session = this.callSessions.get(input.callSessionId);
     if (session) session.review_submitted = true;
 
-    const record: ProviderReviewRecord = {
+    const review: StationReviewRecord = {
       id: crypto.randomUUID(),
-      provider_id: providerId,
+      station_id: stationId,
+      is_helpful: input.isHelpful,
+      answered: input.answered,
       rating: input.rating,
-      price_fairness: input.priceFairness,
-      arrived_on_time: input.arrivedOnTime,
-      actual_price_paid: input.actualPricePaid ?? null,
-      comment: input.comment,
-      is_verified_call: true,
+      report_reason: input.reportReason,
+      comment: input.comment ?? '',
       created_at: new Date().toISOString(),
     };
+    const list = this.reviews.get(stationId) ?? [];
+    list.unshift(review);
+    this.reviews.set(stationId, list);
 
-    const existing = this.reviews.get(providerId) ?? [];
-    existing.unshift(record);
-    this.reviews.set(providerId, existing);
+    const st = this.stations.get(stationId);
+    if (!st) throw new AppError(404, 'STATION_NOT_FOUND', 'Không tìm thấy Trạm.');
 
-    const provider = this.providers.get(providerId);
-    if (provider) {
-      const totalScore = provider.rating_avg * provider.reviews_count + input.rating;
-      provider.reviews_count += 1;
-      provider.rating_avg = Math.round((totalScore / provider.reviews_count) * 100) / 100;
-    }
+    const severe = list.filter((r) => r.report_reason === 'overcharging' || r.report_reason === 'scam').length;
+    const minor = list.filter((r) => r.report_reason === 'unreachable' || r.report_reason === 'rude').length;
+    const helpful = list.filter((r) => r.is_helpful).length;
+    const answered = list.filter((r) => r.answered).length;
+    const ageDays = Math.floor((Date.now() - new Date(st.created_at).getTime()) / 86_400_000);
 
-    return record;
-  }
-
-  async getProviderReviews(providerId: string, limit = 15): Promise<ProviderReviewRecord[]> {
-    return (this.reviews.get(providerId) ?? []).slice(0, limit);
-  }
-
-  async getIoTStationByCode(stationCode: string): Promise<IoTStationAuthRecord | null> {
-    return this.iotStations.get(stationCode) ?? null;
-  }
-
-  async recordIoTReadingAndSyncIncident(params: {
-    station: IoTStationAuthRecord;
-    payload: IoTIngestInput;
-    computedSeverity: 0 | 1 | 2 | 3;
-  }): Promise<{ readingRecorded: boolean; incidentId: string | null }> {
-    const existing = Array.from(this.incidents.values()).find(
-      (i) => i.iot_station_id === params.station.id && i.status === 'active',
-    );
-    if (params.computedSeverity === 0) {
-      if (existing) existing.status = 'resolved';
-      return { readingRecorded: true, incidentId: null };
-    }
-
-    if (existing) {
-      existing.severity = params.computedSeverity;
-      existing.water_depth_cm = params.payload.waterLevelCm;
-      existing.base_confidence = 98;
-      existing.confidence_score = 98;
-      existing.last_confirmed_at = new Date().toISOString();
-      return { readingRecorded: true, incidentId: existing.id };
-    }
-
-    const created = await this.createIncident({
-      category: 'flood',
-      severity: params.computedSeverity,
-      title: `Cảm biến đo ngập ${params.payload.waterLevelCm}cm tại ${params.station.road_name}`,
-      description: `Trạm IoT ${params.station.station_code}`,
-      lat: params.station.lat,
-      lng: params.station.lng,
-      addressText: params.station.road_name,
-      deviceHash: `iot_station_${params.station.station_code}`,
-      baseConfidence: 98,
-      expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
-      sourceType: 'iot_sensor',
-      iotStationId: params.station.id,
-      waterDepthCm: params.payload.waterLevelCm,
+    const breakdown = computeStationTrustScore({
+      tier: st.tier,
+      helpfulReviewsCount: helpful,
+      totalReviewsCount: list.length,
+      answeredCount: answered,
+      severeReportsCount: severe,
+      minorReportsCount: minor,
+      recentBadReports14d: severe + minor,
+      ageDays,
     });
-    return { readingRecorded: true, incidentId: created.id };
-  }
 
-  async purgeExpiredIncidentImages(ttlDays: number): Promise<PurgeExpiredResult> {
-    const cutoff = Date.now() - ttlDays * 86_400_000;
-    let purgedImagesCount = 0;
-    let expiredIncidentsMarked = 0;
-    const now = Date.now();
+    st.trust_score = breakdown.trustScore;
+    st.monitoring_tier = breakdown.monitoringTier;
+    st.status = breakdown.recommendedStatus;
+    st.reviews_count = list.length;
+    st.helpful_rate = Math.round((helpful / list.length) * 10000) / 100;
 
-    for (const inc of this.incidents.values()) {
-      if (inc.image_path && !inc.image_purged_at && new Date(inc.created_at).getTime() < cutoff) {
-        inc.image_url = null;
-        inc.image_purged_at = new Date().toISOString();
-        purgedImagesCount += 1;
-      }
-      if (inc.status === 'active' && new Date(inc.expires_at).getTime() < now) {
-        inc.status = 'expired';
-        expiredIncidentsMarked += 1;
-      }
-    }
-
-    return { purgedImagesCount, expiredIncidentsMarked, failedDeletions: 0 };
-  }
-
-  async createPartnerLead(params: {
-    input: CreatePartnerLeadInput;
-    phoneEncrypted: string;
-    phoneMasked: string;
-    leadScore: number;
-    leadTier: 'hot' | 'warm' | 'cold';
-  }): Promise<{ id: string; leadScore: number; leadTier: 'hot' | 'warm' | 'cold' }> {
     return {
-      id: crypto.randomUUID(),
-      leadScore: params.leadScore,
-      leadTier: params.leadTier,
+      review,
+      newTrustScore: st.trust_score,
+      newMonitoringTier: st.monitoring_tier,
     };
   }
 
-  async searchWards(
-    query: string,
-    provinceSlug?: string,
-  ): Promise<Array<WardRecord & { province_slug: string; province_name: string }>> {
-    const q = query.trim().toLowerCase();
-    return this.wards.filter((w) => {
-      if (provinceSlug && w.province_slug !== provinceSlug) return false;
-      if (!q) return true;
-      return [w.name, w.slug, w.legacy_district ?? '', ...w.legacy_names, w.merger_note ?? '']
-        .join(' ')
-        .toLowerCase()
-        .includes(q);
+  async createStationClaim(params: {
+    stationId: string;
+    claimantName: string;
+    claimantPhoneEncrypted: string;
+    claimantPhoneMasked: string;
+    proofNote: string;
+    deviceHash: string;
+  }): Promise<{ id: string }> {
+    const id = crypto.randomUUID();
+    this.claims.push({ id, station_id: params.stationId, status: 'pending' });
+    return { id };
+  }
+
+  async toggleStationOnDuty(
+    stationId: string,
+    isOnDuty: boolean,
+  ): Promise<{ stationId: string; isOnDuty: boolean; updatedAt: string }> {
+    const st = this.stations.get(stationId);
+    if (!st) throw new AppError(404, 'STATION_NOT_FOUND', 'Không tìm thấy Trạm.');
+    st.is_on_duty = isOnDuty;
+    return { stationId: st.id, isOnDuty: st.is_on_duty, updatedAt: new Date().toISOString() };
+  }
+
+  async getAdminProfileByUserId(userId: string): Promise<AdminProfileRecord | null> {
+    return this.admins.get(userId) ?? null;
+  }
+
+  async listSourceCandidates(filters: {
+    status?: string;
+    provinceSlug?: string;
+  }): Promise<SourceCandidateRecord[]> {
+    return Array.from(this.candidates.values()).filter((c) => {
+      if (filters.status && filters.status !== 'all' && c.status !== filters.status) return false;
+      if (filters.provinceSlug && filters.provinceSlug !== '*' && c.province_slug !== filters.provinceSlug) {
+        return false;
+      }
+      return true;
     });
+  }
+
+  async createSourceCandidate(params: {
+    displayName: string;
+    category: StationCategoryId;
+    provinceSlug: string;
+    addressText: string;
+    lat: number;
+    lng: number;
+    phoneEncrypted: string | null;
+    phoneMasked: string;
+    sourceType: 'osm_overpass' | 'admin_quick_import' | 'demand_gap_task';
+    sourceUrl: string | null;
+    rawExcerpt: string;
+    feedbackPositiveCount: number;
+    feedbackNegativeCount: number;
+    aiFeedbackSummary: string;
+    adminNotes?: string;
+  }): Promise<SourceCandidateRecord> {
+    const rec: SourceCandidateRecord = {
+      id: crypto.randomUUID(),
+      display_name: params.displayName,
+      category: params.category,
+      province_slug: params.provinceSlug,
+      address_text: params.addressText,
+      lat: params.lat,
+      lng: params.lng,
+      phone_masked: params.phoneMasked,
+      source_type: params.sourceType,
+      source_url: params.sourceUrl,
+      raw_excerpt: params.rawExcerpt,
+      feedback_positive_count: params.feedbackPositiveCount,
+      feedback_negative_count: params.feedbackNegativeCount,
+      ai_feedback_summary: params.aiFeedbackSummary,
+      status: 'pending',
+      admin_notes: params.adminNotes ?? '',
+      created_at: new Date().toISOString(),
+    };
+    this.candidates.set(rec.id, rec);
+    return rec;
+  }
+
+  async updateSourceCandidate(
+    candidateId: string,
+    input: AdminUpdateCandidateInput,
+  ): Promise<SourceCandidateRecord> {
+    const c = this.candidates.get(candidateId);
+    if (!c) throw new AppError(404, 'CANDIDATE_NOT_FOUND', 'Không tìm thấy nguồn.');
+    c.status = input.status;
+    if (input.adminNotes !== undefined) c.admin_notes = input.adminNotes;
+    if (input.feedbackPositiveCount !== undefined) c.feedback_positive_count = input.feedbackPositiveCount;
+    if (input.feedbackNegativeCount !== undefined) c.feedback_negative_count = input.feedbackNegativeCount;
+    return c;
+  }
+
+  async promoteCandidateToStation(
+    candidateId: string,
+    input: AdminPromoteCandidateInput & { phoneEncrypted: string; phoneMasked: string },
+  ): Promise<StationPublicRecord> {
+    const c = this.candidates.get(candidateId);
+    if (c) c.status = 'approved';
+
+    const id = crypto.randomUUID();
+    const st: InternalStation = {
+      id,
+      slug: `tram-${Date.now().toString(36)}`,
+      display_name: input.displayName,
+      category: input.category,
+      tier: input.tier,
+      status: 'active',
+      trust_score: input.tier === 'verified_anchor' ? 72 : 42,
+      monitoring_tier: 'hot',
+      anchor_mode: input.anchorMode,
+      is_on_duty: input.isOnDuty,
+      lat: input.lat,
+      lng: input.lng,
+      address_text: input.addressText,
+      service_radius_m: input.serviceRadiusMeters,
+      operating_hours: { label: input.operatingHoursLabel ?? '07:00 - 22:00' },
+      is_late_night: input.isLateNight,
+      price_min: input.priceMin,
+      price_max: input.priceMax,
+      price_note: input.priceNote || null,
+      phone_encrypted: input.phoneEncrypted,
+      phone_masked: input.phoneMasked,
+      source_origin: c?.source_type ?? 'admin_verified',
+      owner_user_id: null,
+      reviews_count: 0,
+      helpful_rate: 100,
+      total_calls: 0,
+      last_verified_at: input.tier === 'verified_anchor' ? new Date().toISOString() : null,
+      created_at: new Date().toISOString(),
+    };
+    this.stations.set(id, st);
+    const { phone_encrypted: _p, owner_user_id: _o, created_at: _cr, total_calls: _tc, ...pub } = st;
+    return pub;
+  }
+
+  async listAllStationsForAdmin(): Promise<StationPublicRecord[]> {
+    return Array.from(this.stations.values()).map((s) => {
+      const { phone_encrypted: _p, owner_user_id: _o, created_at: _c, total_calls: _tc, ...pub } = s;
+      return pub;
+    });
+  }
+
+  async updateStationAnchor(
+    stationId: string,
+    input: AdminUpdateStationAnchorInput,
+  ): Promise<StationPublicRecord> {
+    const st = this.stations.get(stationId);
+    if (!st) throw new AppError(404, 'STATION_NOT_FOUND', 'Không tìm thấy Trạm.');
+    if (input.lat !== undefined) st.lat = input.lat;
+    if (input.lng !== undefined) st.lng = input.lng;
+    if (input.serviceRadiusMeters !== undefined) st.service_radius_m = input.serviceRadiusMeters;
+    if (input.tier !== undefined) {
+      st.tier = input.tier;
+      if (input.tier === 'verified_anchor') {
+        st.trust_score = Math.max(st.trust_score, 72);
+        st.last_verified_at = new Date().toISOString();
+      }
+    }
+    if (input.status !== undefined) st.status = input.status;
+    if (input.anchorMode !== undefined) st.anchor_mode = input.anchorMode;
+    if (input.isLateNight !== undefined) st.is_late_night = input.isLateNight;
+    if (input.isOnDuty !== undefined) st.is_on_duty = input.isOnDuty;
+    if (input.priceMin !== undefined) st.price_min = input.priceMin;
+    if (input.priceMax !== undefined) st.price_max = input.priceMax;
+    if (input.operatingHoursLabel !== undefined) {
+      st.operating_hours = { label: input.operatingHoursLabel };
+    }
+    const { phone_encrypted: _p, owner_user_id: _o, created_at: _c, total_calls: _tc, ...pub } = st;
+    return pub;
+  }
+
+  async getDemandGapHotspots(): Promise<DemandGapHotspotRecord[]> {
+    const groups = new Map<string, DemandGapHotspotRecord>();
+    for (const d of this.unmetDemands) {
+      const key = `${d.ward_name}:${d.category}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.demand_count += 1;
+      } else {
+        groups.set(key, {
+          id: d.id,
+          province_slug: d.province_slug,
+          ward_name: d.ward_name,
+          category: d.category,
+          demand_count: 1,
+          latest_need: d.raw_need,
+          center_lat: d.lat,
+          center_lng: d.lng,
+          last_seen_at: d.created_at,
+        });
+      }
+    }
+    return Array.from(groups.values()).sort((a, b) => b.demand_count - a.demand_count);
+  }
+
+  async listAdminProfiles(): Promise<AdminProfileRecord[]> {
+    return Array.from(this.admins.values());
+  }
+
+  async upsertAdminProfile(input: RootAdminUpsertProfileInput): Promise<AdminProfileRecord> {
+    const existing = Array.from(this.admins.values()).find((a) => a.email === input.email);
+    const rec: AdminProfileRecord = {
+      user_id: existing?.user_id ?? crypto.randomUUID(),
+      email: input.email,
+      full_name: input.fullName,
+      role: input.role,
+      assigned_province_slugs: input.assignedProvinceSlugs,
+      is_active: input.isActive,
+    };
+    this.admins.set(rec.user_id, rec);
+    return rec;
+  }
+
+  async getSystemTelemetry(): Promise<SystemTelemetryStats> {
+    const list = Array.from(this.stations.values());
+    const tier1 = list.filter((s) => s.tier === 'verified_anchor').length;
+    return {
+      totalStations: list.length,
+      tier1Stations: tier1,
+      tier2Stations: list.length - tier1,
+      hotMonitoringCount: list.filter((s) => s.monitoring_tier === 'hot').length,
+      pendingCandidatesCount: Array.from(this.candidates.values()).filter((c) => c.status === 'pending').length,
+      openUnmetDemandsCount: this.unmetDemands.length,
+      pendingClaimsCount: this.claims.filter((c) => c.status === 'pending').length,
+    };
+  }
+
+  async runReputationSweep(): Promise<ReputationSweepResult> {
+    const hot = Array.from(this.stations.values()).filter((s) => s.monitoring_tier === 'hot').length;
+    return {
+      hotStationsFlagged: hot,
+      staleStationsEscalated: 0,
+      prunedVoiceLogs: 0,
+      prunedCallSessions: 0,
+    };
   }
 }

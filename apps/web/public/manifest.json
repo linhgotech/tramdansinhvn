@@ -1,7 +1,7 @@
 {
-  "name": "Trạm Dân Sinh — Radar Ngập & Gọi Thợ 3km",
+  "name": "Trạm Dân Sinh v2.0 — Trợ lý Giọng nói & Trạm Neo 3km",
   "short_name": "Trạm Dân Sinh",
-  "description": "Bản đồ Radar điểm ngập triều cường Cần Thơ, lịch cắt điện/nước, sổ tay 3.321 phường/xã và gọi thợ uy tín 3km.",
+  "description": "Nhấn giữ Micro nói nhu cầu dân sinh bằng giọng địa phương — khớp ngay Trạm Neo xác thực 2 tầng gần bạn tại TP. Cần Thơ & 34 tỉnh/thành.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",
@@ -18,22 +18,22 @@
   ],
   "shortcuts": [
     {
-      "name": "Báo ngập 5 giây",
-      "short_name": "Báo ngập",
-      "url": "/?action=report",
-      "description": "Báo nhanh điểm ngập kèm ảnh thực địa <120KB"
+      "name": "Nói tìm Trạm ngay",
+      "short_name": "Voice AI",
+      "url": "/",
+      "description": "Nhấn giữ Micro tìm cứu hộ, điện nước, thợ khóa, nhà thuốc đêm"
     },
     {
-      "name": "Gọi thợ cứu hộ 3km",
-      "short_name": "Gọi thợ 3km",
-      "url": "/?tab=providers",
-      "description": "Tìm đội cứu hộ xe ngập và thợ uy tín gần nhất"
+      "name": "Cổng Đối tác Trực chiến",
+      "short_name": "Đối tác",
+      "url": "/partner",
+      "description": "Bật/tắt trạng thái Trực chiến và Claim Station"
     },
     {
-      "name": "Sổ tay Phường Cần Thơ",
+      "name": "Sổ tay 3.321 Phường/Xã",
       "short_name": "Phường số",
-      "url": "/dia-phuong/can-tho/phuong-ninh-kieu",
-      "description": "Xem lịch triều cường, điện nước và quy đổi địa chỉ mới"
+      "url": "/dia-phuong",
+      "description": "Tra cứu quy đổi địa chỉ mới & Trạm uy tín theo phường"
     }
   ]
 }

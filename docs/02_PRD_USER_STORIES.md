@@ -1,146 +1,88 @@
-# 02. PRODUCT REQUIREMENTS DOCUMENT (PRD) & USER STORIES
+# 02. PRD, USER STORIES, SLOT-FILLING MATRIX & TRUST SCORE SPEC (v2.0)
 **Vai trò:** Agent 2 — Business Analyst (BA)  
-**Sản phẩm:** Trạm Dân Sinh (`tramdansinh.vn`)
+**Hệ thống:** Trạm Dân Sinh v2.0 (`tramdansinh.mapz.vn`)
 
 ---
 
-## 1. Chân dung 4 Nhóm Người dùng (User Personas)
+## 1. Phân quyền 4 Vai trò Người dùng (RBAC Personas)
 
-### 1.1. Cư dân đi làm / đi học (Anh Minh — 31 tuổi, Ninh Kiều, Cần Thơ)
-- **Bối cảnh:** Chạy xe tay ga đi làm qua đường Cách Mạng Tháng 8 và Mậu Thân lúc 07:00 và 17:30 đúng khung giờ triều cường sông Hậu dâng.
-- **Nỗi đau:** Không biết đoạn phía trước ngập nửa bánh hay ngập lút pô; lỡ chạy vào chết máy giữa trời mưa tối thì hoảng loạn không biết tiệm sửa xe nào gần nhất, giá bao nhiêu.
-- **Kỳ vọng:** Mở web trên điện thoại 1 tay, thấy ngay bản đồ điểm ngập quanh mình trong 2 giây; bấm báo ngập trong 5 giây giúp người đi sau; lỡ hỏng xe thì gọi được cứu hộ trong bán kính 3km có giá minh bạch.
-
-### 1.2. Tổ thợ / Tiệm cứu hộ địa phương (Chú Tư — 44 tuổi, Chủ tiệm sửa xe & cứu hộ lưu động Cái Răng)
-- **Bối cảnh:** Có tay nghề tốt, làm thật ăn thật, nhưng không rành chạy quảng cáo Facebook/Google; khách cũ biết nhưng người đi đường gặp sự cố không tìm thấy số.
-- **Nỗi đau:** Cạnh tranh không lành mạnh với đội thợ dán tờ rơi hét giá gấp 3 lần; sợ lộ số điện thoại bị spam hoặc bị đối thủ phá đánh giá 1 sao ảo.
-- **Kỳ vọng:** Xuất hiện đúng lúc khách cần trong bán kính 3km, công khai khung giá rõ ràng để tạo niềm tin, nhận cuộc gọi thật và tích lũy đánh giá thật từ người đã gọi.
-
-### 1.3. Trạm trưởng Địa bàn (Chị Lan — 29 tuổi, Cộng tác viên địa phương / Quản trị cộng đồng quận/huyện)
-- **Bối cảnh:** Am hiểu địa bàn từng phường/xã, có quan hệ với các đội thợ uy tín và nắm nhanh lịch cắt điện/nước/ngập địa phương.
-- **Nỗi đau:** Muốn có thêm thu nhập bền vững từ công việc gắn kết địa phương nhưng thiếu công cụ số hóa và mô hình minh bạch.
-- **Kỳ vọng:** Xác minh hồ sơ thợ tại địa bàn, cập nhật lịch tiện ích phường, nhận hoa hồng chia sẻ doanh thu (Revenue Share) minh bạch từ các gói Thợ Xác Thực & Quảng cáo tại địa bàn mình phụ trách.
-
-### 1.4. Quản trị viên Hệ thống (Admin / Tech Ops)
-- **Bối cảnh:** Vận hành nền tảng toàn quốc với đội ngũ tinh gọn.
-- **Nỗi đau:** Phải chống spam tọa độ giả, theo dõi trạng thái trạm cảm biến IoT, kiểm soát dung lượng Free Tier và ngăn chặn đánh giá ảo.
-- **Kỳ vọng:** Hệ thống tự động điều tiết điểm tin cậy (Time-Decay), tự dọn ảnh hết hạn 7 ngày, cảnh báo khi IoT bất thường và audit đầy đủ nhật ký cuộc gọi/đánh giá.
+1. **Cư dân (`anon` / `authenticated`):** Bấm giữ Micro nói tự nhiên bằng giọng địa phương (VD: *"Alo xe tui bể bánh trước đường Mậu Thân"*, *"Kiếm tiệm thuốc tây còn mở gần Bến Ninh Kiều"*), nhận ngay danh sách Trạm 2 tầng gần nhất, mở khóa SĐT an toàn và đánh giá 1 chạm sau cuộc gọi.
+2. **Chủ Trạm Neo (`station_owner`):** Sử dụng cổng `/partner` với 1 nút gạt duy nhất **Đang Trực chiến / Tạm nghỉ** (hoặc gửi lệnh qua Bot Zalo/Telegram) để nổi lên vị trí ưu tiên khi sẵn sàng nhận khách; có thể bấm **"Tôi là chủ cơ sở này"** trên thẻ Tầng 2 để đăng ký xác thực.
+3. **Admin Địa bàn (`local_admin`):** Được gán phạm vi `assigned_province_ids` (VD: chỉ TP. Cần Thơ). Quản lý Hàng đợi nguồn (`source_candidates`), dùng công cụ **Quick-Import AI**, kéo thả ghim Neo Trạm trên MapLibre, xem **Bản đồ Nhu cầu Trống (`unmet_demands`)** trong địa bàn mình để chủ động đi liên kết nguồn uy tín.
+4. **Root Admin (`root_admin`):** Toàn quyền hệ thống trên cả 34 tỉnh/thành — cấp/thu hồi quyền `local_admin` theo địa bàn, giám sát tỷ lệ spam/bot bị chặn, xem Demand Gap toàn quốc và tinh chỉnh ngưỡng Trust Score.
 
 ---
 
-## 2. Epics & User Stories (Tiêu chí nghiệm thu Given-When-Then)
+## 2. User Stories Chuẩn Given-When-Then
 
-### EPIC 1: Radar Nhịp Sống & Báo ngập 5 giây
-#### US-1.1: Xem điểm ngập & sự cố thời gian thực quanh tôi
-- **As a** Cư dân, **I want to** mở bản đồ Radar tự động định vị GPS quanh tôi (hoặc trung tâm TP. Cần Thơ nếu từ chối GPS), **so that** tôi tránh được các đoạn đường ngập sâu, đào đường, mất điện/nước.
-- **Acceptance Criteria:**
-  - **Given** người dùng truy cập trang chủ `tramdansinh.vn` trên điện thoại,
-  - **When** bản đồ MapLibre GL JS khởi tải xong,
-  - **Then** hệ thống hiển thị các điểm sự cố có `status = 'active'` và `confidence_score >= 25` trong bán kính mặc định 10km, phân cụm tự động (clustering) và phân màu theo 3 mức độ (Vàng: Ngập nhẹ <15cm, Cam: Ngập nửa bánh 15–35cm, Đỏ: Ngập sâu nguy hiểm >35cm).
-  - **And** trong lúc tải dữ liệu phải hiển thị Skeleton UI; khi mất mạng phải fallback dữ liệu đã cache trên PWA.
+### US-01: Nói yêu cầu bằng Micro 1 chạm & Client-side VAD
+- **Given** cư dân đang ở trang chủ `tramdansinh.mapz.vn` trên điện thoại,
+- **When** cư dân nhấn giữ nút Micro và nói *"Xe máy tui chết máy ngập nước gần cầu Bình Thủy"* trong 4 giây rồi thả tay,
+- **Then** trình duyệt chạy Web Audio API VAD xác nhận có giọng nói thật (`rmsPeak >= 0.015`, thời lượng >= 600ms), đóng gói `audio/webm;codecs=opus` (< 50KB) gửi 1 lần lên `POST /api/v1/voice/resolve` kèm token Turnstile và tọa độ GPS.
+- **And** nếu người dùng bấm nhầm trong im lặng (không có giọng nói), VAD chặn ngay tại trình duyệt và nhắc *"Chưa nghe thấy giọng nói, hãy giữ nút và nói rõ hơn hoặc gõ chữ"* mà không tốn quota Gemini Flash.
 
-#### US-1.2: Báo điểm ngập / sự cố trong 5 giây kèm ảnh thực địa < 120KB
-- **As a** Cư dân đang di chuyển ngoài đường, **I want to** bấm nút "Báo ngập ngay" ở vùng ngón cái dưới màn hình, chọn mức độ và chụp ảnh nhanh, **so that** thông tin lên bản đồ ngay lập tức mà không tốn 4G.
-- **Acceptance Criteria:**
-  - **Given** người dùng bấm nút FAB "Báo ngập 5s" ở thanh dưới cùng,
-  - **When** người dùng chọn loại sự cố (Ngập lụt / Đào đường / Kẹt xe / Mất điện / Mất nước), chọn mức độ (1, 2, 3), đính kèm ảnh chụp thực tế (kích thước gốc có thể 3MB–8MB) và nhấn "Gửi ngay",
-  - **Then** trình duyệt tự động nén ảnh sang định dạng `image/webp` có kích thước **nhỏ hơn 120KB** bằng HTML5 Canvas API trước khi tải lên Supabase Storage bucket `tramds-incidents`.
-  - **And** hệ thống gửi `POST /api/v1/incidents` kèm tọa độ GPS hợp lệ (trong lãnh thổ Việt Nam: Lat `8.18..23.40`, Lng `102.14..109.50`), hiển thị ngay marker lên bản đồ theo cơ chế **Optimistic UI** và khởi tạo điểm tin cậy ban đầu theo công thức chuẩn.
-  - **And** nếu thiết bị gửi quá 5 báo cáo trong 15 phút, API trả về HTTP `429 Too Many Requests` với thông báo thân thiện.
+### US-02: Progressive Slot-Filling cho Nhu cầu Đặc thù (Tối đa 1–2 câu hỏi)
+- **Given** Gemini Flash trích xuất ý định thuộc nhóm cần điều phối tận nơi (`vehicle_rescue`, `electrical_ac`, `lock_drain`) nhưng thiếu thông tin quan trọng (VD: chưa rõ loại xe/tình trạng hoặc chưa xác nhận SĐT gọi lại),
+- **When** `POST /api/v1/voice/resolve` xử lý yêu cầu,
+- **Then** API trả về `status: "needs_clarification"` kèm tối đa **1–2 câu hỏi cực ngắn có sẵn nút bấm nhanh** (VD: *"Bạn đang đi xe số, xe tay ga hay ô tô?"* + ô xác nhận SĐT liên hệ).
+- **And** ngay khi cư dân chạm chọn câu trả lời, hệ thống gọi khớp PostGIS `match_nearby_stations` và trả ngay kết quả 2 tầng; đối với nhu cầu tra cứu đơn giản (`night_pharmacy`, `gas_water_essentials`, `late_night_food_services`) hệ thống trả kết quả NGAY LẬP TỨC không hỏi thêm!
 
-### EPIC 2: Xác nhận đồng thuận & Tích hợp Cảm biến IoT
-#### US-2.1: Xác nhận / Phản bác điểm ngập bằng nhiều GPS độc lập
-- **As a** Cư dân đi ngang qua điểm ngập đã được báo, **I want to** bấm "Vẫn đang ngập" hoặc "Đã rút nước" chỉ với 1 chạm, **so that** điểm tin cậy trên bản đồ phản ánh chính xác thực tế.
-- **Acceptance Criteria:**
-  - **Given** người dùng chạm vào một điểm sự cố đang mở trên bản đồ,
-  - **When** người dùng bấm nút "Xác nhận còn ngập" (`confirm`) hoặc "Đã rút / Hết sự cố" (`resolved`) kèm vị trí GPS của thiết bị,
-  - **Then** hệ thống kiểm tra bảng `tramds_incident_votes` theo khóa duy nhất `(incident_id, device_hash)` để đảm bảo 1 thiết bị chỉ bỏ phiếu 1 lần cho mỗi sự cố.
-  - **And** hàm SQL `confirm_incident_with_decay` tính khoảng cách GPS người xác nhận tới tâm sự cố để gán trọng số khoảng cách, cập nhật lại `confidence_score` và gia hạn `expires_at` nếu xác nhận còn ngập; nếu số phiếu `resolved`/`deny` kéo điểm xuống dưới ngưỡng ẩn (`< 25`), sự cố tự chuyển `status = 'resolved'`.
+### US-03: Hiển thị 2 Tầng, Mở khóa SĐT chống cào & Đánh giá Hậu cuộc gọi
+- **Given** kết quả tìm kiếm trả về danh sách Trạm quanh tọa độ GPS,
+- **When** cư dân xem danh sách,
+- **Then** **Tầng 1 (`verified_anchor`)** hiển thị trên cùng với viền xanh, huy hiệu Xác thực, trạng thái *Đang trực chiến*, khung giá niêm yết và điểm Trust Score (0–100); **Tầng 2 (`community_listed`)** hiển thị bên dưới với nhãn cảnh báo *"Điểm tham khảo công khai — Vui lòng hỏi rõ giá trước khi làm"* kèm nút **"Tôi là chủ cơ sở này"**.
+- **And** SĐT gốc KHÔNG tồn tại trong JSON danh sách; khi bấm **"Hiện số & Gọi ngay"**, `POST /api/v1/stations/:id/reveal-phone` xác thực Turnstile + Rate Limit, giải mã AES-256-GCM, tạo `call_session_id` + `review_token` và bật bảng đánh giá nhanh 1 chạm (*"Gọi có được & hài lòng không?"*).
 
-#### US-2.2: Tự động tiếp nhận mực nước từ Trạm cảm biến IoT
-- **As a** Hệ thống Trạm Dân Sinh, **I want to** tiếp nhận bản tin HTTP Webhook từ cảm biến mực nước ESP32 có ký `HMAC-SHA256`, **so that** các điểm ngập nặng tại Cần Thơ được cập nhật tự động từng centimet không cần chờ người báo.
-- **Acceptance Criteria:**
-  - **Given** trạm cảm biến hợp lệ trong `tramds_iot_stations` gửi `POST /api/v1/iot/ingest` với header `x-tramds-station-code`, `x-tramds-timestamp`, `x-tramds-signature`,
-  - **When** chữ ký HMAC khớp và timestamp lệch không quá ±300 giây,
-  - **Then** hệ thống ghi bản ghi vào `tramds_iot_water_readings`, và nếu `water_level_cm >= warning_threshold_cm`, tự động tạo/cập nhật sự cố trong `tramds_incidents` với `source_type = 'iot_sensor'` và `confidence_score = 98`.
+### US-04: Tự động Ghi nhận Bản đồ Nhu cầu Trống (`Demand Gap Radar`)
+- **Given** cư dân gửi yêu cầu tìm `"Thợ khóa"` tại Phường Long Tuyền, TP. Cần Thơ,
+- **When** hàm `match_nearby_stations` không tìm thấy bất kỳ Trạm Tầng 1 (`verified_anchor`) nào trong bán kính phục vụ,
+- **Then** Backend tự động ghi 1 dòng vào bảng `tramds_unmet_demands` (kèm `category`, `raw_need`, `location`, `ward_id`) và vẫn hiển thị Điểm Tầng 2 (nếu có) để không bỏ rơi người dân.
 
-### EPIC 3: Trạm Gọi Thợ & Cứu Hộ 3km + Verified Call-to-Review
-#### US-3.1: Tìm thợ uy tín bán kính 3km theo 8 nhóm dịch vụ
-- **As a** Cư dân gặp sự cố (xe chết máy ngập nước, hỏng điện, kẹt khóa...), **I want to** lọc nhanh theo 8 nhóm dịch vụ thiết yếu và xem danh sách thợ gần nhất trong 3km kèm khung giá niêm yết, **so that** tôi chọn đúng thợ gần và không lo bị hét giá.
-- **Acceptance Criteria:**
-  - **Given** người dùng mở tab "Gọi Thợ 3km",
-  - **When** người dùng chọn 1 trong 8 nhóm dịch vụ (`flood_rescue`, `plumbing_electrical`, `ac_repair`, `locksmith`, `drain_septic`, `gas_water_delivery`, `home_waterproofing`, `night_pharmacy`),
-  - **Then** hệ thống gọi PostGIS `get_nearby_providers` trả về danh sách sắp xếp ưu tiên theo huy hiệu xác thực + khoảng cách thực (mét/km), hiển thị rõ `price_min` – `price_max`, `rating_avg`, `is_verified`, và **tuyệt đối chỉ hiển thị SĐT đã che** (`phone_masked`, VD: `0907 *** 812`).
-
-#### US-3.2: Hiện số điện thoại bảo mật chống Scrape & Tạo phiên gọi
-- **As a** Hệ thống bảo vệ dữ liệu đối tác, **I want to** chỉ trả về số điện thoại đầy đủ khi người dùng thực hiện hành động bấm "Hiện số & Gọi ngay" qua API có kiểm tra chống bot, **so that** đối thủ không thể cào danh bạ thợ.
-- **Acceptance Criteria:**
-  - **Given** người dùng bấm "Hiện số & Gọi ngay" trên thẻ thợ,
-  - **When** Frontend gửi `POST /api/v1/providers/:id/reveal-phone` kèm `turnstileToken` và `deviceHash`,
-  - **Then** Backend xác thực Turnstile + kiểm tra Rate Limit (tối đa 10 lượt/giờ/thiết bị), giải mã AES-256-GCM cột `phone_encrypted`, ghi 1 bản ghi vào `tramds_call_sessions` có `review_token` (hiệu lực 72 giờ), và trả về `{ phone, telUri, callSessionId, reviewToken }`.
-
-#### US-3.3: Đánh giá sau cuộc gọi có xác thực (Verified Call-to-Review)
-- **As a** Cư dân vừa sử dụng dịch vụ thợ, **I want to** chấm sao (1–5), xác nhận giá đúng niêm yết và thời gian đến, **so that** cộng đồng biết thợ có uy tín hay không.
-- **Acceptance Criteria:**
-  - **Given** người dùng đã thực hiện `reveal-phone` và nhận được `callSessionId` + `reviewToken`,
-  - **When** người dùng gửi `POST /api/v1/providers/:id/reviews` trong thời hạn 72 giờ,
-  - **Then** Backend xác minh `call_session_id` thuộc đúng `provider_id`, khớp `review_token_hash` và chưa từng đánh giá (`review_submitted = false`); nếu hợp lệ thì lưu vào `tramds_provider_reviews`, cập nhật `rating_avg` & `reviews_count` trên `tramds_service_providers`.
-  - **And** mọi yêu cầu đánh giá không có phiên gọi hợp lệ hoặc gửi trùng lặp đều bị từ chối với HTTP `403 Forbidden` hoặc `409 Conflict`.
-
-### EPIC 4: Sổ Tay Phường Số & Tra cứu Sáp nhập 3.321 Xã/Phường
-#### US-4.1: Tra cứu phường/xã mới từ tên phường/xã cũ & xem lịch tiện ích
-- **As a** Cư dân tìm kiếm trên Google hoặc trong ứng dụng, **I want to** gõ tên phường cũ (ví dụ "Phường An Cư", "Phường An Nghiệp") hoặc mở URL `/dia-phuong/can-tho/phuong-tan-an`, **so that** tôi xem ngay thông tin quy đổi địa chỉ mới, giờ đỉnh triều hôm nay, lịch cắt điện/nước và danh sách thợ gần nhất.
-- **Acceptance Criteria:**
-  - **Given** người dùng nhập từ khóa phường cũ hoặc truy cập URL địa phương,
-  - **When** trang Next.js ISR render từ dữ liệu `tramds_wards` (`legacy_names`) và `tramds_utility_schedules`,
-  - **Then** trang hiển thị đầy đủ thông tin quy đổi địa chỉ cũ–mới, bảng lịch triều cường/cắt điện/cắt nước sắp tới, các điểm ngập đang hoạt động trong phường, danh sách thợ uy tín gần đó, kèm đầy đủ thẻ SEO Meta & JSON-LD Schema.
+### US-05: Admin Quick-Import AI, Duyệt Nguồn & Gắn Neo MapLibre
+- **Given** Admin Địa bàn đăng nhập `/admin`,
+- **When** Admin dán đoạn bài viết/thông tin cơ sở công khai vào ô **Quick-Import** và bấm *"Phân tích bằng AI"*,
+- **Then** `POST /api/v1/admin/sources/parse-import` gọi Gemini Flash chuẩn hóa tên cơ sở, danh mục, địa chỉ, khung giá và phân tích sơ bộ phản hồi tốt/xấu vào `tramds_source_candidates`.
+- **When** Admin kiểm duyệt xong, chuyển sang Tab **Gắn Neo Trạm**, kéo thả ghim tọa độ chính xác trên MapLibre, chọn bán kính (km), giờ mở khuya và bấm **"Duyệt thành Trạm Neo Tầng 1"**,
+- **Then** `POST /api/v1/admin/sources/:id/promote` mã hóa SĐT bằng AES-256-GCM, ghi vào `tramds_stations` với `tier = 'verified_anchor'`, `trust_score = 50` và Trạm xuất hiện ngay trên bản đồ người dùng.
 
 ---
 
-## 3. Đặc tả Công thức Spatial-Temporal Decay Confidence Score
+## 3. Ma trận Progressive Slot-Filling (Anti-Bot Lớp 2 & UX Mượt)
 
-Thuật toán được cài đặt đồng bộ 100% tại `@tram-dan-sinh/shared` (TypeScript) và hàm PostgreSQL `confirm_incident_with_decay` (SQL) để đảm bảo kết quả nhất quán giữa hiển thị Client, xử lý API và truy vấn Database.
+| Nhóm Nhu cầu (`category`) | Mức hỏi thêm | Câu hỏi Xác nhận (tối đa 1–2 câu) | Hành động sau khi đủ Slot |
+| :--- | :---: | :--- | :--- |
+| `night_pharmacy` (Nhà thuốc trực đêm) | **0 câu** (Trả ngay) | Không hỏi thêm | Khớp ngay Top nhà thuốc đang mở / trực đêm gần nhất |
+| `gas_water_essentials` (Giao gas/nước) | **0 câu** (Trả ngay) | Không hỏi thêm | Khớp ngay đại lý gas/nước gần nhất |
+| `late_night_food_services` (Ăn uống/DV khuya) | **0 câu** (Trả ngay) | Không hỏi thêm | Khớp ngay quán/dịch vụ mở khuya gần nhất |
+| `vehicle_rescue` (Cứu hộ & Sửa xe) | **1–2 câu** nếu thiếu | 1) *Loại phương tiện?* (`Xe máy số` / `Xe tay ga` / `Ô tô`) <br> 2) *Tình trạng?* (`Bể bánh` / `Chết máy` / `Hết bình`) | Khớp Trạm Tầng 1 trực chiến phù hợp loại xe |
+| `electrical_ac` (Điện nước & Điện lạnh) | **1 câu** nếu thiếu | *Sự cố cần xử lý?* (`Chập điện / Nhảy CB` / `Hư ống nước / Máy bơm` / `Máy lạnh / Tủ lạnh`) | Khớp tổ thợ đúng chuyên môn gần nhất |
+| `lock_drain` (Thợ khóa & Thông cống) | **1 câu** nếu thiếu | *Hạng mục cụ thể?* (`Mở khóa nhà / cửa cuốn` / `Khóa Smartkey xe` / `Thông cống / Hút hầm cầu`) | Khớp đúng thợ khóa hoặc đội thông cống |
 
-### 3.1. Điểm khởi tạo ($C_0$)
-| Nguồn báo (`source_type`) | Điều kiện kèm theo | Điểm khởi tạo $C_0$ | Thời gian sống mặc định (TTL) |
-| :--- | :--- | :---: | :---: |
-| `community` | Báo nhanh không kèm ảnh | **50** | 90 phút |
-| `community` | Báo kèm ảnh thực địa WebP | **65** | 120 phút |
-| `official` | Ban chỉ huy PCTT / Điện lực / Cấp nước | **95** | 360 phút |
-| `iot_sensor` | Trạm cảm biến mực nước xác thực HMAC | **98** | 60 phút (tự làm mới mỗi chu kỳ gửi 5 phút) |
+---
 
-### 3.2. Chu kỳ bán rã theo thời gian ($T_{1/2}$ — Half-Life)
-Mỗi loại sự cố và mức độ có tốc độ rút/khắc phục thực tế khác nhau:
-- **Ngập lụt Mức 1 (Ngập nhẹ < 15cm):** $T_{1/2} = 45$ phút
-- **Ngập lụt Mức 2 (Ngập nửa bánh 15–35cm):** $T_{1/2} = 90$ phút
-- **Ngập lụt Mức 3 (Ngập sâu nguy hiểm > 35cm):** $T_{1/2} = 150$ phút
-- **Kẹt xe (`traffic_jam`):** $T_{1/2} = 35$ phút
-- **Đào đường (`roadwork`):** $T_{1/2} = 720$ phút (12 giờ)
-- **Mất điện / Mất nước (`power_outage`, `water_outage`):** $T_{1/2} = 180$ phút
+## 4. Đặc tả Công thức Điểm Tin Cậy 100 Điểm (`trust_score`) & Phân tầng Theo dõi
 
-### 3.3. Công thức suy giảm hàm mũ & Trọng số không gian GPS
-Tại thời điểm $t$, với $\Delta t$ là số phút trôi qua kể từ lần xác nhận gần nhất (`last_confirmed_at`):
+Được cài đặt đồng bộ 100% tại `@tram-dan-sinh/shared` (`computeStationTrustScore`) và PostgreSQL RPC `recalculate_station_trust_score(station_id)`:
 
-$$S_{\text{decayed}}(t) = S_{\text{base}} \times 2^{-\frac{\Delta t}{T_{1/2}}}$$
+$$\text{TrustScore} = \text{clamp}_{[0, 100]}\Big(V_{\text{admin}} + R_{\text{reviews}} + A_{\text{pickup}} + M_{\text{age}} - P_{\text{bad}}\Big)$$
 
-Khi có một thiết bị độc lập (chưa bỏ phiếu trong `tramds_incident_votes`) gửi phiếu xác nhận ở khoảng cách $d$ (mét) so với tọa độ sự cố:
-- **Trọng số không gian GPS ($w_d$):**
-  - $d \le 150\text{m}$ (đang có mặt tại hiện trường): $w_d = 1.0$
-  - $150\text{m} < d \le 500\text{m}$ (gần hiện trường): $w_d = 0.7$
-  - $500\text{m} < d \le 2000\text{m}$ (cùng tuyến/phường): $w_d = 0.35$
-  - $d > 2000\text{m}$ hoặc không gửi GPS: $w_d = 0.15$ (chặn phá hoại từ xa)
+1. **Xác thực Admin ($V_{\text{admin}} \in [0, 40]$):**
+   - `verified_anchor` (Tầng 1 đã xác thực): **+40 điểm**.
+   - `community_listed` (Tầng 2 công khai): **+10 điểm**.
+2. **Đánh giá hậu cuộc gọi từ người dùng ($R_{\text{reviews}} \in [0, 30]$ — Làm mịn Bayesian chống gian lận 1 review):**
+   - Với $H$ = số lượt `is_helpful = true`, $N$ = tổng số đánh giá xác thực (`call_session_id` thật):
+   $$R_{\text{reviews}} = 30 \times \frac{H + 1.5}{N + 3.0}$$
+   *(Khi $N = 0$, điểm khởi tạo trung tính = $15$; càng nhiều đánh giá tốt thật sự, điểm tiệm cận $30$; nếu nhiều đánh giá xấu, điểm giảm nhanh về $0$.)*
+3. **Tỷ lệ phản hồi / nghe máy ($A_{\text{pickup}} \in [0, 20]$):**
+   - Với $C_{\text{ans}}$ = số lượt phản hồi `answered = true`, $N$ = tổng số review có báo trạng thái nghe máy:
+   $$A_{\text{pickup}} = 20 \times \frac{C_{\text{ans}} + 2}{N + 3}$$
+4. **Tuổi đời nguồn công khai & xác minh gần nhất ($M_{\text{age}} \in [0, 10]$):**
+   - Tích lũy $+1$ điểm cho mỗi 15 ngày hoạt động ổn định không vi phạm, tối đa **+10 điểm** (nguồn mới tạo khởi đầu $+2$).
+5. **Phạt báo cáo xấu / chặt chém / thuê bao ($P_{\text{bad}} \in [0, 50]$):**
+   - Mỗi báo cáo có xác thực cuộc gọi thuộc nhóm `overcharging` (chặt chém), `scam` (lừa đảo): **-25 điểm**; `unreachable` (thuê bao nhiều lần), `rude`: **-12 điểm** (tổng phạt tối đa **-50 điểm**).
 
-- **Cập nhật điểm cơ sở mới ($S_{\text{new}}$):**
-  - Nếu phiếu là **`confirm`** (Xác nhận còn sự cố):
-    $$S_{\text{new}} = \min\left(100,\; S_{\text{decayed}}(t) + 18 \times w_d\right)$$
-    Đồng thời đặt lại `last_confirmed_at = NOW()` và gia hạn `expires_at = GREATEST(expires_at, NOW() + interval '60 minutes')`.
-  - Nếu phiếu là **`resolved`** (Đã rút nước / đã thông đường):
-    $$S_{\text{new}} = \max\left(0,\; S_{\text{decayed}}(t) - 28 \times w_d\right)$$
-  - Nếu phiếu là **`deny`** (Báo sai sự thật):
-    $$S_{\text{new}} = \max\left(0,\; S_{\text{decayed}}(t) - 24 \times w_d\right)$$
-
-### 3.4. Ngưỡng phân loại hiển thị & Tự ẩn
-- **$S(t) \ge 75$:** Huy hiệu **"Xác thực cao"** (Xanh/Đỏ đậm, ưu tiên hiển thị trên cùng).
-- **$40 \le S(t) < 75$:** Trạng thái **"Đang ghi nhận"** (Hiển thị chuẩn trên Radar).
-- **$25 \le S(t) < 40$:** Trạng thái **"Cần xác nhận thêm / Có thể đang rút"** (Hiển thị mờ 60% trên bản đồ).
-- **$S(t) < 25$:** **Tự động ẩn khỏi Radar công khai** (nếu bị hạ bởi phiếu `resolved` thì chuyển `status = 'resolved'`, ngược lại chuyển `status = 'expired'`).
+### Quy tắc Phân tầng Theo dõi (`monitoring_tier`) & Tự động Cảnh báo
+- **`hot` (Quét hàng ngày lúc 02:30 sáng & hiện cờ đỏ cho Admin):** `trust_score < 60` HOẶC có >= 1 báo cáo xấu trong 14 ngày gần nhất HOẶC là Trạm mới kích hoạt dưới 14 ngày.
+- **`stable` (Quét mỗi 7 ngày):** `60 <= trust_score < 85` và không có báo cáo xấu gần đây.
+- **`cold` (Quét mỗi 30 ngày để tiết kiệm tài nguyên):** `trust_score >= 85`, thuộc Tầng 1 và hoạt động ổn định > 30 ngày.
+- **Ngưỡng tự động treo cảnh báo:** Nếu `trust_score < 35`, hệ thống tự chuyển `status = 'monitoring'` (tạm ẩn khỏi nhóm ưu tiên đầu) và đẩy thông báo vào Hàng đợi Admin.

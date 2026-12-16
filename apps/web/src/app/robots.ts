@@ -1,17 +1,17 @@
 import type { MetadataRoute } from 'next';
-
-const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://tramdansinh.vn').replace(/\/$/, '');
+import { getSiteUrl } from '@/lib/seo-jsonld';
 
 export default function robots(): MetadataRoute.Robots {
+  const site = getSiteUrl();
   return {
     rules: [
       {
         userAgent: '*',
-        allow: ['/', '/dia-phuong', '/dia-phuong/', '/tho-uy-tin/'],
-        disallow: ['/api/', '/_next/'],
+        allow: ['/', '/dia-phuong', '/dia-phuong/', '/dich-vu/'],
+        disallow: ['/admin', '/admin/', '/partner', '/partner/', '/api/', '/_next/'],
       },
     ],
-    sitemap: `${SITE_URL}/sitemap.xml`,
-    host: SITE_URL,
+    sitemap: `${site}/sitemap.xml`,
+    host: site,
   };
 }

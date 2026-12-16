@@ -1,8 +1,8 @@
 {
   "name": "tram-dan-sinh",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Trạm Dân Sinh (tramdansinh.vn) - Nền tảng Radar Dân Sinh & Mạng Lưới Tiện Ích Cấp Phường/Xã theo tọa độ GPS",
+  "description": "Trạm Dân Sinh v2.0 — Voice-First & Hyper-Local Station Engine (tramdansinh.mapz.vn)",
   "workspaces": [
     "packages/*",
     "apps/*"
@@ -22,7 +22,7 @@
     "test:unit": "npm run test --workspace=@tram-dan-sinh/shared && npm run test --workspace=@tram-dan-sinh/api",
     "test:e2e": "npx playwright test --config=tests/playwright.config.ts",
     "setup:prod": "node scripts/setup-production.mjs",
-    "verify:live": "node scripts/verify-live-deployment.mjs"
+    "ingest:osm": "npx tsx scripts/ingestion/sync_public_places.ts"
   },
   "engines": {
     "node": ">=20.0.0",

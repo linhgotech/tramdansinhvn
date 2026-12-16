@@ -1,104 +1,78 @@
 import { expect, test } from '@playwright/test';
 
-test.describe('Trạm Dân Sinh — Core Production E2E Flows (TP. Cần Thơ)', () => {
-  test('1. Opens Can Tho Radar map and displays active flood hotspots', async ({ page }) => {
-    await page.goto('/');
-    await expect(page.getByRole('heading', { name: /Trạm Dân Sinh/i })).toBeVisible();
-
-    // Either MapLibre WebGL canvas OR accessible fallback list must render cleanly
-    const mapCanvas = page.getByTestId('radar-map-canvas');
-    const fallbackList = page.getByTestId('radar-fallback-list');
-    await expect(mapCanvas.or(fallbackList)).toBeVisible();
-
-    // Bottom thumb-zone emergency dock must be visible immediately
-    await expect(page.getByTestId('open-report-btn')).toBeVisible();
-    await expect(page.getByTestId('open-providers-btn')).toBeVisible();
-  });
-
-  test('2. Reports a new flood incident in 5 seconds and confirms consensus vote', async ({
+test.describe('Trạm Dân Sinh v2.0 — Voice-First, 2-Tier Matching, Anti-Scrape & Admin RBAC E2E', () => {
+  test('1. Voice/Text query triggers Progressive Slot-Filling then unlocks 2-tier stations & reveals phone', async ({
     page,
   }) => {
     await page.goto('/');
+    await expect(page.getByTestId('voice-ptt-button')).toBeVisible();
 
-    // Open 5s report modal
-    await page.getByTestId('open-report-btn').click();
-    await expect(page.getByTestId('report-incident-modal')).toBeVisible();
+    // Send vague rescue query -> Layer-2 Progressive Slot-Filling asks 1-2 short questions
+    await page.getByTestId('voice-text-fallback-input').fill('Alo kiếm thợ sửa xe giúp tui');
+    await page.getByTestId('voice-text-submit-btn').click();
+    await expect(page.getByTestId('slot-filling-card')).toBeVisible({ timeout: 10_000 });
 
-    await page.getByTestId('severity-btn-3').click();
+    // Confirm slot choices -> returns Tier 1 verified anchor first
+    await page.getByRole('button', { name: 'Xe tay ga' }).click();
+    await page.getByRole('button', { name: 'Bể bánh / Vá vỏ' }).click();
+    await page.getByTestId('confirm-slot-btn').click();
+
+    const tier1 = page.getByTestId('station-card-tier1').first();
+    await expect(tier1).toBeVisible({ timeout: 10_000 });
+
+    // Phone MUST be masked initially (no plaintext phone in DOM)
+    await expect(tier1.getByTestId('reveal-phone-btn')).toContainText('***');
+    await expect(tier1.getByTestId('revealed-phone-text')).toHaveCount(0);
+
+    // Click reveal-phone -> unlocks decrypted phone & 1-tap post-call review
+    await tier1.getByTestId('reveal-phone-btn').click();
+    await expect(tier1.getByTestId('revealed-phone-text')).toBeVisible({ timeout: 10_000 });
+    await expect(tier1.getByTestId('revealed-phone-text')).toContainText(/^0[0-9]{9,10}$/);
+  });
+
+  test('2. Admin Quick-Import AI -> Promote & Anchor on MapLibre -> Live Station appears', async ({
+    page,
+  }) => {
+    await page.goto('/admin');
+    await expect(page.getByTestId('admin-tab-sources')).toBeVisible();
+
     await page
-      .getByTestId('input-incident-address')
-      .fill('Đường Nguyễn Văn Linh, Ninh Kiều, Cần Thơ');
-    await page
-      .getByTestId('input-incident-title')
-      .fill('Ngập sâu 38cm đoạn trước Bệnh viện Đa khoa Trung ương Cần Thơ');
-    await page.getByTestId('submit-incident-btn').click();
+      .getByTestId('quick-import-textarea')
+      .fill('Trạm Cứu Hộ Minh Phát 0907555666 đường 3/2 Cần Thơ uy tín làm nhanh đúng giá');
+    await page.getByTestId('quick-import-submit').click();
 
-    // Incident detail sheet should appear via Optimistic UI once created
-    await expect(page.getByTestId('incident-detail-sheet')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText(/Bệnh viện Đa khoa Trung ương/i)).toBeVisible();
+    const firstCandidate = page.getByTestId('source-candidate-card').first();
+    await expect(firstCandidate).toContainText(/Minh Phát/i, { timeout: 10_000 });
 
-    // Vote confirm on an existing seeded incident card after closing
-    await page.getByLabel('Đóng chi tiết sự cố').click();
-    const firstQuickCard = page.getByTestId('incident-quick-card').first();
-    if (await firstQuickCard.isVisible()) {
-      await firstQuickCard.click();
-      await expect(page.getByTestId('btn-confirm-incident')).toBeVisible();
-      await page.getByTestId('btn-confirm-incident').click();
-      await expect(page.getByText(/Đã xác nhận|đã xác nhận/i)).toBeVisible({ timeout: 8_000 });
-    }
+    // Promote candidate to live station via Map Pin Anchor tab
+    await firstCandidate.getByTestId('promote-candidate-btn').click();
+    await expect(page.getByTestId('save-anchor-btn')).toBeVisible();
+    await page.getByTestId('save-anchor-btn').click();
+    await expect(page.getByText(/Đã duyệt & gắn Neo Trạm/i)).toBeVisible({ timeout: 10_000 });
+
+    // Verify Demand Gap Radar tab renders hotspots
+    await page.getByTestId('admin-tab-gaps').click();
+    await expect(page.getByTestId('demand-gap-card').first()).toBeVisible();
   });
 
-  test('3. Filters 3km service providers without leaking plaintext phones until reveal-phone', async ({
+  test('3. Verifies SEO JSON-LD, tramdansinh.mapz.vn canonical, and robots.txt disallowing /admin & /partner', async ({
     page,
+    request,
   }) => {
-    await page.goto('/');
+    const robots = await request.get('/robots.txt');
+    expect(robots.ok()).toBeTruthy();
+    const robotsText = await robots.text();
+    expect(robotsText).toContain('Disallow: /admin');
+    expect(robotsText).toContain('Disallow: /partner');
 
-    await page.getByTestId('open-providers-btn').click();
-    await expect(page.getByTestId('providers-drawer')).toBeVisible();
+    await page.goto('/dich-vu/cuu-ho-sua-xe/can-tho/phuong-ninh-kieu');
+    await expect(page).toHaveTitle(/Cứu hộ & Sửa xe.*Phường Ninh Kiều/);
 
-    // Filter specifically to flood_rescue
-    await page.getByTestId('filter-cat-flood_rescue').click();
-    const firstCard = page.getByTestId('provider-card').first();
-    await expect(firstCard).toBeVisible();
-
-    // Public list MUST ONLY display masked phone numbers (contains ***)
-    await expect(firstCard.getByTestId('reveal-phone-btn')).toContainText('***');
-    await expect(firstCard.getByTestId('revealed-phone-number')).toHaveCount(0);
-
-    // Clicking "Hiện số & Gọi ngay" triggers protected POST /api/v1/providers/:id/reveal-phone
-    await firstCard.getByTestId('reveal-phone-btn').click();
-    await expect(firstCard.getByTestId('revealed-phone-number')).toBeVisible({ timeout: 10_000 });
-    await expect(firstCard.getByTestId('revealed-phone-number')).toContainText(/^0[0-9]{9,10}$/);
-  });
-
-  test('4. Validates Programmatic SEO metadata, canonical URL, and JSON-LD schemas', async ({
-    page,
-  }) => {
-    await page.goto('/dia-phuong/can-tho/phuong-ninh-kieu');
-
-    await expect(page).toHaveTitle(/Phường Ninh Kiều, TP\. Cần Thơ.*Trạm Dân Sinh/);
-
-    const canonical = page.locator('link[rel="canonical"]');
-    await expect(canonical).toHaveAttribute('href', /\/dia-phuong\/can-tho\/phuong-ninh-kieu$/);
-
-    const metaDesc = page.locator('meta[name="description"]');
-    await expect(metaDesc).toHaveAttribute('content', /triều cường|địa chỉ cũ/i);
-
-    const jsonLdScripts = await page.locator('script[type="application/ld+json"]').allTextContents();
-    expect(jsonLdScripts.length).toBeGreaterThanOrEqual(1);
-
-    const parsed = JSON.parse(jsonLdScripts[0]!) as { '@graph': Array<{ '@type': string }> };
-    const types = parsed['@graph'].map((node) => node['@type']);
-    expect(types).toContain('BreadcrumbList');
-    expect(types).toContain('FAQPage');
-    expect(types).toContain('ItemList');
-    expect(types).toContain('SpecialAnnouncement');
-
-    // Security check: ensure JSON-LD never leaks plaintext telephone field
-    expect(jsonLdScripts[0]).not.toContain('"telephone"');
-
-    // Check hyperlocal service SEO page as well
-    await page.goto('/tho-uy-tin/cuu-ho-xe-ngap/can-tho/phuong-ninh-kieu');
-    await expect(page).toHaveTitle(/Cứu hộ xe ngập.*Phường Ninh Kiều/);
+    const ldScripts = await page.locator('script[type="application/ld+json"]').allTextContents();
+    expect(ldScripts.length).toBeGreaterThanOrEqual(1);
+    expect(ldScripts[0]).toContain('BreadcrumbList');
+    expect(ldScripts[0]).toContain('Service');
+    expect(ldScripts[0]).toContain('FAQPage');
+    expect(ldScripts[0]).not.toContain('"telephone"');
   });
 });

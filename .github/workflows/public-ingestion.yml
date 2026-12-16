@@ -1,0 +1,29 @@
+name: Public Places Ingestion (OSM Overpass -> Supabase Candidates Queue)
+
+on:
+  schedule:
+    # Weekly Sunday 01:00 UTC+7 (Saturday 18:00 UTC) — Runs on GitHub Actions, 0MB RAM on Render!
+    - cron: '0 18 * * 6'
+  workflow_dispatch:
+
+jobs:
+  osm-can-tho-ingestion:
+    name: Sync Legal Public Places (OSM Overpass) into tramds_source_candidates
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies & build shared package
+        run: npm ci --include=dev && npm run build:shared
+
+      - name: Run OSM Overpass Ingestion Script
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/ingestion/sync_public_places.ts

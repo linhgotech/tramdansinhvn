@@ -1,19 +1,14 @@
-const DEVICE_HASH_KEY = 'tramds_device_hash_v1';
+const DEVICE_HASH_KEY = 'tramds_v2_device_hash';
 
 export function getOrCreateDeviceHash(): string {
-  if (typeof window === 'undefined') {
-    return 'ssr_anonymous_device_0001';
-  }
+  if (typeof window === 'undefined') return 'ssr_anonymous_device_v2';
   const existing = window.localStorage.getItem(DEVICE_HASH_KEY);
-  if (existing && /^[a-zA-Z0-9_-]{16,128}$/.test(existing)) {
-    return existing;
-  }
-
-  const randomPart =
+  if (existing && /^[a-zA-Z0-9_-]{16,128}$/.test(existing)) return existing;
+  const rnd =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID().replace(/-/g, '')
       : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
-  const generated = `tds_${randomPart}`;
+  const generated = `tdsv2_${rnd}`;
   window.localStorage.setItem(DEVICE_HASH_KEY, generated);
   return generated;
 }
@@ -24,26 +19,29 @@ export function formatDistanceVi(meters?: number): string {
   return `${(meters / 1000).toFixed(1)} km`;
 }
 
-export function formatPriceVnd(amount: number): string {
+export function formatVndCompact(amount: number): string {
   if (amount >= 1_000_000) {
     const tr = amount / 1_000_000;
     return `${Number.isInteger(tr) ? tr : tr.toFixed(1)}tr`;
   }
-  if (amount >= 1_000) {
-    return `${Math.round(amount / 1_000)}k`;
-  }
+  if (amount >= 1_000) return `${Math.round(amount / 1_000)}k`;
   return `${amount}đ`;
 }
 
-export function formatPriceRange(min: number, max: number, unit: string): string {
-  return `${formatPriceVnd(min)} – ${formatPriceVnd(max)} ${unit}`;
+export function formatPriceRange(min: number, max: number): string {
+  if (min === 0 && max === 0) return 'Thỏa thuận minh bạch';
+  return `${formatVndCompact(min)} – ${formatVndCompact(max)}`;
 }
 
-export function formatRelativeTimeVi(isoDate: string): string {
-  const diffMins = Math.max(0, Math.round((Date.now() - new Date(isoDate).getTime()) / 60_000));
-  if (diffMins < 1) return 'Vừa xong';
-  if (diffMins < 60) return `${diffMins} phút trước`;
-  const hours = Math.floor(diffMins / 60);
-  if (hours < 24) return `${hours} giờ trước`;
-  return `${Math.floor(hours / 24)} ngày trước`;
+export function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const base64 = result.includes(',') ? result.split(',')[1] ?? '' : result;
+      resolve(base64);
+    };
+    reader.onerror = () => reject(new Error('Không thể mã hóa đoạn ghi âm.'));
+    reader.readAsDataURL(blob);
+  });
 }

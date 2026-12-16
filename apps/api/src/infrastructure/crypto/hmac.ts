@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
-import { timingSafeEqualHex } from './phone-cipher.js';
+import { timingSafeEqualStr } from './phone-cipher.js';
 
-const MAX_CLOCK_SKEW_SECONDS = 300; // ±5 minutes anti-replay window
+const MAX_SKEW_SECONDS = 300; // ±5 min anti-replay
 
-export function signIoTPayload(
+export function signWebhookPayload(
   secret: string,
   timestampSeconds: string,
   rawBody: string,
@@ -14,34 +14,28 @@ export function signIoTPayload(
     .digest('hex');
 }
 
-export function verifyIoTHmacSignature(params: {
+export function verifyWebhookSignature(params: {
   secret: string;
   timestampHeader: string | undefined;
   signatureHeader: string | undefined;
   rawBody: string;
   nowMs?: number;
 }): { valid: boolean; reason?: string } {
-  const { secret, timestampHeader, signatureHeader, rawBody } = params;
-  if (!timestampHeader || !signatureHeader) {
-    return { valid: false, reason: 'Thiếu header chữ ký HMAC hoặc timestamp' };
+  if (!params.timestampHeader || !params.signatureHeader) {
+    return { valid: false, reason: 'Thiếu chữ ký HMAC hoặc timestamp' };
   }
-
-  const tsSec = Number.parseInt(timestampHeader, 10);
-  if (!Number.isFinite(tsSec)) {
+  const ts = Number.parseInt(params.timestampHeader, 10);
+  if (!Number.isFinite(ts)) {
     return { valid: false, reason: 'Timestamp không hợp lệ' };
   }
-
   const nowSec = Math.floor((params.nowMs ?? Date.now()) / 1000);
-  if (Math.abs(nowSec - tsSec) > MAX_CLOCK_SKEW_SECONDS) {
-    return { valid: false, reason: 'Bản tin IoT quá hạn anti-replay (> 5 phút)' };
+  if (Math.abs(nowSec - ts) > MAX_SKEW_SECONDS) {
+    return { valid: false, reason: 'Webhook quá hạn chống phát lại (> 5 phút)' };
   }
-
-  const expected = signIoTPayload(secret, timestampHeader, rawBody);
-  const normalizedSig = signatureHeader.replace(/^sha256=/i, '').trim().toLowerCase();
-
-  if (!timingSafeEqualHex(expected, normalizedSig)) {
+  const expected = signWebhookPayload(params.secret, params.timestampHeader, params.rawBody);
+  const provided = params.signatureHeader.replace(/^sha256=/i, '').trim().toLowerCase();
+  if (!timingSafeEqualStr(expected, provided)) {
     return { valid: false, reason: 'Chữ ký HMAC-SHA256 không khớp' };
   }
-
   return { valid: true };
 }

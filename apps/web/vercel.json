@@ -5,30 +5,42 @@
   "buildCommand": "cd ../.. && npm run build:shared && npm run build:web",
   "headers": [
     {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Permissions-Policy", "value": "geolocation=(self), microphone=(self), camera=()" },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org https://*.supabase.co; connect-src 'self' https://*.onrender.com https://*.supabase.co https://tiles.openfreemap.org https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; worker-src 'self' blob:;"
+        }
+      ]
+    },
+    {
       "source": "/dia-phuong/(.*)",
       "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, s-maxage=900, stale-while-revalidate=3600"
-        }
+        { "key": "Cache-Control", "value": "public, s-maxage=900, stale-while-revalidate=3600" }
       ]
     },
     {
-      "source": "/tho-uy-tin/(.*)",
+      "source": "/dich-vu/(.*)",
       "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, s-maxage=1800, stale-while-revalidate=7200"
-        }
+        { "key": "Cache-Control", "value": "public, s-maxage=1800, stale-while-revalidate=7200" }
       ]
     },
     {
-      "source": "/manifest.json",
+      "source": "/admin(.*)",
       "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=86400"
-        }
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    },
+    {
+      "source": "/partner(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
       ]
     }
   ]

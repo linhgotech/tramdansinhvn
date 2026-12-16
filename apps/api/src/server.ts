@@ -6,7 +6,7 @@ async function main(): Promise<void> {
   const app = await buildApp(env);
 
   const shutdown = async (signal: string) => {
-    app.log.info({ signal }, 'Shutting down Trạm Dân Sinh API gracefully...');
+    app.log.info({ signal }, 'Shutting down Trạm Dân Sinh v2.0 API gracefully...');
     await app.close();
     process.exit(0);
   };
@@ -17,11 +17,11 @@ async function main(): Promise<void> {
   await app.listen({ port: env.PORT, host: env.HOST });
   app.log.info(
     { port: env.PORT, mode: env.useDemoRepository ? 'demo' : 'supabase' },
-    'Trạm Dân Sinh API listening',
+    'Trạm Dân Sinh v2.0 API ready',
   );
 }
 
 main().catch((err) => {
-  console.error('Fatal API startup error:', err);
+  console.error('Fatal V2 API startup error:', err);
   process.exit(1);
 });

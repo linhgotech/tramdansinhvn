@@ -1,31 +1,43 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   TRAMDS_RPCS,
-  TRAMDS_STORAGE,
   TRAMDS_TABLES,
-  type ConfirmIncidentInput,
-  type CreateIncidentInput,
-  type CreatePartnerLeadInput,
-  type CreateReviewInput,
-  type IncidentPublicRecord,
-  type IoTIngestInput,
-  type NearbyIncidentsQuery,
-  type NearbyProvidersQuery,
-  type ProviderPublicRecord,
-  type ProviderReviewRecord,
-  type WardRecord,
+  type AdminProfileRecord,
+  type AdminPromoteCandidateInput,
+  type AdminUpdateCandidateInput,
+  type AdminUpdateStationAnchorInput,
+  type CreateStationReviewInput,
+  type DemandGapHotspotRecord,
+  type MatchStationsQuery,
+  type RootAdminUpsertProfileInput,
+  type SourceCandidateRecord,
+  type StationCategoryId,
+  type StationPublicRecord,
+  type StationReviewRecord,
+  type UrgencyLevel,
 } from '@tram-dan-sinh/shared';
 import { AppError } from '../../domain/errors.js';
 import type {
   CallSessionRecord,
-  ConfirmIncidentResult,
-  IoTStationAuthRecord,
-  ProviderSensitiveRecord,
-  PurgeExpiredResult,
-  TramdsRepository,
+  ReputationSweepResult,
+  StationSensitiveRecord,
+  SystemTelemetryStats,
+  TramdsV2Repository,
 } from '../../domain/repository.js';
 
-export class SupabaseTramdsRepository implements TramdsRepository {
+function slugifyVi(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 110);
+}
+
+export class SupabaseTramdsV2Repository implements TramdsV2Repository {
   private readonly client: SupabaseClient;
 
   constructor(supabaseUrl: string, serviceRoleKey: string) {
@@ -34,141 +46,111 @@ export class SupabaseTramdsRepository implements TramdsRepository {
     });
   }
 
-  async pingHealth(): Promise<{ ok: boolean; latencyMs: number; mode: 'supabase' }> {
-    const start = Date.now();
-    const { error } = await this.client
+  private async getProvinceIdBySlug(slug: string): Promise<string> {
+    const { data } = await this.client
       .from(TRAMDS_TABLES.PROVINCES)
       .select('id')
-      .limit(1);
-    const latencyMs = Date.now() - start;
-    return { ok: !error, latencyMs, mode: 'supabase' };
+      .eq('slug', slug)
+      .maybeSingle();
+    if (data?.id) return String(data.id);
+
+    const { data: fallback } = await this.client
+      .from(TRAMDS_TABLES.PROVINCES)
+      .select('id')
+      .eq('slug', 'can-tho')
+      .single();
+    if (!fallback?.id) throw new AppError(500, 'PROVINCE_MISSING', 'Chưa nạp dữ liệu tỉnh/thành.');
+    return String(fallback.id);
   }
 
-  async getNearbyIncidents(query: NearbyIncidentsQuery): Promise<IncidentPublicRecord[]> {
-    const { data, error } = await this.client.rpc(TRAMDS_RPCS.GET_NEARBY_INCIDENTS, {
+  async pingHealth(): Promise<{ ok: boolean; latencyMs: number; mode: 'supabase' }> {
+    const start = Date.now();
+    const { error } = await this.client.from(TRAMDS_TABLES.PROVINCES).select('id').limit(1);
+    return { ok: !error, latencyMs: Date.now() - start, mode: 'supabase' };
+  }
+
+  async matchNearbyStations(query: MatchStationsQuery): Promise<StationPublicRecord[]> {
+    const { data, error } = await this.client.rpc(TRAMDS_RPCS.MATCH_NEARBY_STATIONS, {
       p_lat: query.lat,
       p_lng: query.lng,
-      p_radius_meters: query.radiusMeters,
       p_category: query.category ?? null,
+      p_urgency: query.urgency,
+      p_max_radius_m: query.maxRadiusMeters,
+      p_limit: query.limit,
     });
     if (error) {
-      throw new AppError(500, 'DB_QUERY_FAILED', 'Không thể tải danh sách sự cố gần bạn.');
+      throw new AppError(500, 'MATCH_STATIONS_FAILED', 'Không thể tìm Trạm phù hợp lúc này.');
     }
-    return (data ?? []) as IncidentPublicRecord[];
+    return (data ?? []) as StationPublicRecord[];
   }
 
-  async createIncident(
-    input: CreateIncidentInput & {
-      baseConfidence: number;
-      expiresAt: string;
-      sourceType?: 'community' | 'iot_sensor' | 'official';
-      iotStationId?: string | null;
-      waterDepthCm?: number | null;
-    },
-  ): Promise<IncidentPublicRecord> {
+  async logVoiceRequest(params: {
+    inputMode: 'voice_opus' | 'text' | 'quick_chip';
+    intentCategory: StationCategoryId;
+    urgency: UrgencyLevel;
+    extractedSlots: Record<string, string>;
+    needsClarification: boolean;
+    matchedCount: number;
+    tier1MatchedCount: number;
+    lat: number;
+    lng: number;
+    deviceHash: string;
+  }): Promise<void> {
+    await this.client.from(TRAMDS_TABLES.VOICE_REQUESTS).insert({
+      input_mode: params.inputMode,
+      intent_category: params.intentCategory,
+      urgency: params.urgency,
+      extracted_slots: params.extractedSlots,
+      needs_clarification: params.needsClarification,
+      matched_count: params.matchedCount,
+      tier1_matched_count: params.tier1MatchedCount,
+      lat: params.lat,
+      lng: params.lng,
+      device_hash: params.deviceHash,
+    });
+  }
+
+  async logUnmetDemand(params: {
+    category: StationCategoryId;
+    rawNeed: string;
+    lat: number;
+    lng: number;
+    urgency: UrgencyLevel;
+    deviceHash: string;
+  }): Promise<{ id: string }> {
+    const provinceId = await this.getProvinceIdBySlug('can-tho');
     const { data, error } = await this.client
-      .from(TRAMDS_TABLES.INCIDENTS)
+      .from(TRAMDS_TABLES.UNMET_DEMANDS)
       .insert({
-        category: input.category,
-        severity: input.severity,
-        title: input.title,
-        description: input.description ?? '',
-        lat: input.lat,
-        lng: input.lng,
-        address_text: input.addressText ?? '',
-        ward_id: input.wardId ?? null,
-        image_url: input.imageUrl ?? null,
-        image_path: input.imagePath ?? null,
-        base_confidence: input.baseConfidence,
-        confidence_score: input.baseConfidence,
-        confirmations_count: 1,
-        denials_count: 0,
-        status: 'active',
-        source_type: input.sourceType ?? 'community',
-        reporter_device_hash: input.deviceHash,
-        iot_station_id: input.iotStationId ?? null,
-        water_depth_cm: input.waterDepthCm ?? null,
-        last_confirmed_at: new Date().toISOString(),
-        expires_at: input.expiresAt,
+        category: params.category,
+        raw_need: params.rawNeed.slice(0, 240),
+        province_id: provinceId,
+        lat: params.lat,
+        lng: params.lng,
+        urgency: params.urgency,
+        device_hash: params.deviceHash,
       })
-      .select(
-        'id, category, severity, title, description, lat, lng, address_text, ward_id, image_url, confidence_score, confirmations_count, denials_count, status, source_type, water_depth_cm, last_confirmed_at, expires_at, created_at',
-      )
+      .select('id')
       .single();
 
     if (error || !data) {
-      throw new AppError(500, 'INCIDENT_CREATE_FAILED', 'Không thể tạo điểm báo sự cố lúc này.');
+      return { id: 'unmet-log-skipped' };
     }
-
-    return {
-      ...(data as Omit<IncidentPublicRecord, 'live_confidence_score'>),
-      live_confidence_score: Number(data.confidence_score),
-    };
+    return { id: String(data.id) };
   }
 
-  async confirmIncident(
-    incidentId: string,
-    input: ConfirmIncidentInput,
-  ): Promise<ConfirmIncidentResult> {
-    const { data, error } = await this.client.rpc(TRAMDS_RPCS.CONFIRM_INCIDENT_WITH_DECAY, {
-      p_incident_id: incidentId,
-      p_device_hash: input.deviceHash,
-      p_vote_type: input.voteType,
-      p_voter_lat: input.voterLat ?? null,
-      p_voter_lng: input.voterLng ?? null,
-    });
-
-    if (error) {
-      if (error.code === '23505') {
-        throw new AppError(409, 'ALREADY_VOTED', 'Thiết bị của bạn đã xác nhận điểm sự cố này rồi.');
-      }
-      if (error.code === 'P0002' || error.message.includes('INCIDENT_NOT_FOUND')) {
-        throw new AppError(404, 'INCIDENT_NOT_FOUND', 'Không tìm thấy điểm sự cố.');
-      }
-      if (error.message.includes('INCIDENT_NOT_ACTIVE')) {
-        throw new AppError(400, 'INCIDENT_NOT_ACTIVE', 'Điểm sự cố này đã kết thúc hoặc đã rút nước.');
-      }
-      throw new AppError(500, 'CONFIRM_FAILED', 'Không thể cập nhật xác nhận điểm sự cố.');
-    }
-
-    const row = Array.isArray(data) ? data[0] : data;
-    if (!row) {
-      throw new AppError(500, 'CONFIRM_EMPTY', 'Không nhận được kết quả xác nhận.');
-    }
-    return row as ConfirmIncidentResult;
-  }
-
-  async getNearbyProviders(query: NearbyProvidersQuery): Promise<ProviderPublicRecord[]> {
-    const { data, error } = await this.client.rpc(TRAMDS_RPCS.GET_NEARBY_PROVIDERS, {
-      p_lat: query.lat,
-      p_lng: query.lng,
-      p_radius_meters: query.radiusMeters,
-      p_category: query.category ?? null,
-      p_verified_only: query.verifiedOnly,
-      p_limit: query.limit,
-    });
-
-    if (error) {
-      throw new AppError(500, 'PROVIDER_QUERY_FAILED', 'Không thể tải danh sách thợ gần bạn.');
-    }
-    return (data ?? []) as ProviderPublicRecord[];
-  }
-
-  async getProviderSensitiveById(providerId: string): Promise<ProviderSensitiveRecord | null> {
+  async getStationSensitiveById(stationId: string): Promise<StationSensitiveRecord | null> {
     const { data, error } = await this.client
-      .from(TRAMDS_TABLES.SERVICE_PROVIDERS)
-      .select('id, display_name, phone_encrypted, zalo_enabled, status')
-      .eq('id', providerId)
+      .from(TRAMDS_TABLES.STATIONS)
+      .select('id, display_name, phone_encrypted, status, owner_user_id')
+      .eq('id', stationId)
       .maybeSingle();
-
-    if (error) {
-      throw new AppError(500, 'PROVIDER_LOOKUP_FAILED', 'Không thể tra cứu thông tin đối tác.');
-    }
-    return (data as ProviderSensitiveRecord | null) ?? null;
+    if (error) throw new AppError(500, 'STATION_LOOKUP_FAILED', 'Lỗi tra cứu Trạm.');
+    return (data as StationSensitiveRecord | null) ?? null;
   }
 
   async createCallSession(params: {
-    providerId: string;
+    stationId: string;
     deviceHash: string;
     ipHash: string;
     callerLat?: number;
@@ -180,7 +162,7 @@ export class SupabaseTramdsRepository implements TramdsRepository {
     const { data, error } = await this.client
       .from(TRAMDS_TABLES.CALL_SESSIONS)
       .insert({
-        provider_id: params.providerId,
+        station_id: params.stationId,
         device_hash: params.deviceHash,
         ip_hash: params.ipHash,
         caller_lat: params.callerLat ?? null,
@@ -194,21 +176,19 @@ export class SupabaseTramdsRepository implements TramdsRepository {
       .single();
 
     if (error || !data) {
-      throw new AppError(500, 'CALL_SESSION_FAILED', 'Không thể khởi tạo phiên gọi an toàn.');
+      throw new AppError(500, 'CALL_SESSION_FAILED', 'Không thể tạo phiên gọi bảo mật.');
     }
 
-    // Best-effort increment total_calls counter
-    const { data: prov } = await this.client
-      .from(TRAMDS_TABLES.SERVICE_PROVIDERS)
+    const { data: st } = await this.client
+      .from(TRAMDS_TABLES.STATIONS)
       .select('total_calls')
-      .eq('id', params.providerId)
+      .eq('id', params.stationId)
       .maybeSingle();
-
-    if (prov && typeof prov.total_calls === 'number') {
+    if (st && typeof st.total_calls === 'number') {
       await this.client
-        .from(TRAMDS_TABLES.SERVICE_PROVIDERS)
-        .update({ total_calls: prov.total_calls + 1 })
-        .eq('id', params.providerId);
+        .from(TRAMDS_TABLES.STATIONS)
+        .update({ total_calls: st.total_calls + 1 })
+        .eq('id', params.stationId);
     }
 
     return { id: String(data.id) };
@@ -217,44 +197,42 @@ export class SupabaseTramdsRepository implements TramdsRepository {
   async getCallSessionById(sessionId: string): Promise<CallSessionRecord | null> {
     const { data, error } = await this.client
       .from(TRAMDS_TABLES.CALL_SESSIONS)
-      .select('id, provider_id, device_hash, review_token_hash, review_submitted, expires_at')
+      .select('id, station_id, device_hash, review_token_hash, review_submitted, expires_at')
       .eq('id', sessionId)
       .maybeSingle();
-
-    if (error) {
-      throw new AppError(500, 'CALL_SESSION_LOOKUP_FAILED', 'Không thể kiểm tra phiên gọi.');
-    }
+    if (error) throw new AppError(500, 'CALL_SESSION_LOOKUP_FAILED', 'Không thể xác minh phiên gọi.');
     return (data as CallSessionRecord | null) ?? null;
   }
 
   async createVerifiedReview(
-    providerId: string,
-    input: CreateReviewInput,
-  ): Promise<ProviderReviewRecord> {
+    stationId: string,
+    input: CreateStationReviewInput,
+  ): Promise<{
+    review: StationReviewRecord;
+    newTrustScore: number;
+    newMonitoringTier: 'hot' | 'stable' | 'cold';
+  }> {
     const { data, error } = await this.client
-      .from(TRAMDS_TABLES.PROVIDER_REVIEWS)
+      .from(TRAMDS_TABLES.STATION_REVIEWS)
       .insert({
-        provider_id: providerId,
+        station_id: stationId,
         call_session_id: input.callSessionId,
         device_hash: input.deviceHash,
+        is_helpful: input.isHelpful,
+        answered: input.answered,
         rating: input.rating,
-        price_fairness: input.priceFairness,
-        arrived_on_time: input.arrivedOnTime,
-        actual_price_paid: input.actualPricePaid ?? null,
-        comment: input.comment,
-        is_verified_call: true,
+        report_reason: input.reportReason,
+        comment: input.comment ?? '',
         status: 'published',
       })
-      .select(
-        'id, provider_id, rating, price_fairness, arrived_on_time, actual_price_paid, comment, is_verified_call, created_at',
-      )
+      .select('id, station_id, is_helpful, answered, rating, report_reason, comment, created_at')
       .single();
 
     if (error) {
       if (error.code === '23505') {
-        throw new AppError(409, 'REVIEW_ALREADY_SUBMITTED', 'Phiên gọi này đã được đánh giá trước đó.');
+        throw new AppError(409, 'REVIEW_ALREADY_SUBMITTED', 'Phiên gọi này đã được đánh giá rồi.');
       }
-      throw new AppError(500, 'REVIEW_INSERT_FAILED', 'Không thể lưu đánh giá lúc này.');
+      throw new AppError(500, 'REVIEW_CREATE_FAILED', 'Không thể lưu đánh giá hậu cuộc gọi.');
     }
 
     await this.client
@@ -262,268 +240,430 @@ export class SupabaseTramdsRepository implements TramdsRepository {
       .update({ review_submitted: true })
       .eq('id', input.callSessionId);
 
-    return data as ProviderReviewRecord;
-  }
-
-  async getProviderReviews(providerId: string, limit = 15): Promise<ProviderReviewRecord[]> {
-    const { data, error } = await this.client
-      .from(TRAMDS_TABLES.PROVIDER_REVIEWS)
-      .select(
-        'id, provider_id, rating, price_fairness, arrived_on_time, actual_price_paid, comment, is_verified_call, created_at',
-      )
-      .eq('provider_id', providerId)
-      .eq('status', 'published')
-      .order('created_at', { ascending: false })
-      .limit(limit);
-
-    if (error) {
-      throw new AppError(500, 'REVIEWS_QUERY_FAILED', 'Không thể tải danh sách đánh giá.');
-    }
-    return (data ?? []) as ProviderReviewRecord[];
-  }
-
-  async getIoTStationByCode(stationCode: string): Promise<IoTStationAuthRecord | null> {
-    const { data, error } = await this.client
-      .from(TRAMDS_TABLES.IOT_STATIONS)
-      .select(
-        'id, station_code, name, ward_id, road_name, lat, lng, warning_threshold_cm, danger_threshold_cm, critical_threshold_cm, api_key_hash, hmac_secret_ref, status',
-      )
-      .eq('station_code', stationCode)
-      .maybeSingle();
-
-    if (error) {
-      throw new AppError(500, 'IOT_STATION_LOOKUP_FAILED', 'Lỗi tra cứu trạm cảm biến IoT.');
-    }
-    return (data as IoTStationAuthRecord | null) ?? null;
-  }
-
-  async recordIoTReadingAndSyncIncident(params: {
-    station: IoTStationAuthRecord;
-    payload: IoTIngestInput;
-    computedSeverity: 0 | 1 | 2 | 3;
-  }): Promise<{ readingRecorded: boolean; incidentId: string | null }> {
-    const nowIso = new Date().toISOString();
-    const recordedAt = params.payload.recordedAt ?? nowIso;
-
-    const { error: readErr } = await this.client
-      .from(TRAMDS_TABLES.IOT_WATER_READINGS)
-      .insert({
-        station_id: params.station.id,
-        water_level_cm: params.payload.waterLevelCm,
-        rainfall_mm_h: params.payload.rainfallMmH ?? 0,
-        battery_mv: params.payload.batteryMv ?? null,
-        signal_rssi: params.payload.signalRssi ?? null,
-        computed_severity: params.computedSeverity,
-        raw_payload: params.payload,
-        recorded_at: recordedAt,
-      });
-
-    if (readErr) {
-      throw new AppError(500, 'IOT_READING_INSERT_FAILED', 'Không thể lưu chỉ số mực nước IoT.');
-    }
-
-    await this.client
-      .from(TRAMDS_TABLES.IOT_STATIONS)
-      .update({
-        last_water_level_cm: params.payload.waterLevelCm,
-        battery_mv: params.payload.batteryMv ?? undefined,
-        last_seen_at: recordedAt,
-      })
-      .eq('id', params.station.id);
-
-    const { data: existingIncident } = await this.client
-      .from(TRAMDS_TABLES.INCIDENTS)
-      .select('id')
-      .eq('iot_station_id', params.station.id)
-      .eq('status', 'active')
-      .maybeSingle();
-
-    if (params.computedSeverity === 0) {
-      if (existingIncident?.id) {
-        await this.client
-          .from(TRAMDS_TABLES.INCIDENTS)
-          .update({
-            status: 'resolved',
-            water_depth_cm: params.payload.waterLevelCm,
-            confidence_score: 0,
-            base_confidence: 0,
-          })
-          .eq('id', existingIncident.id);
-      }
-      return { readingRecorded: true, incidentId: null };
-    }
-
-    const severityLabel =
-      params.computedSeverity === 3
-        ? 'Ngập sâu nguy hiểm'
-        : params.computedSeverity === 2
-          ? 'Ngập nửa bánh'
-          : 'Ngập nhẹ';
-    const title = `${severityLabel} ${params.payload.waterLevelCm}cm tại ${params.station.road_name}`;
-    const expiresAt = new Date(Date.now() + 60 * 60_000).toISOString();
-
-    if (existingIncident?.id) {
-      await this.client
-        .from(TRAMDS_TABLES.INCIDENTS)
-        .update({
-          severity: params.computedSeverity,
-          title,
-          water_depth_cm: params.payload.waterLevelCm,
-          base_confidence: 98,
-          confidence_score: 98,
-          last_confirmed_at: nowIso,
-          expires_at: expiresAt,
-        })
-        .eq('id', existingIncident.id);
-      return { readingRecorded: true, incidentId: String(existingIncident.id) };
-    }
-
-    const created = await this.createIncident({
-      category: 'flood',
-      severity: params.computedSeverity,
-      title,
-      description: `Cập nhật tự động từ trạm cảm biến mực nước ${params.station.name} (${params.station.station_code}).`,
-      lat: params.station.lat,
-      lng: params.station.lng,
-      addressText: params.station.road_name,
-      wardId: params.station.ward_id ?? undefined,
-      deviceHash: `iot_station_${params.station.station_code}`,
-      baseConfidence: 98,
-      expiresAt,
-      sourceType: 'iot_sensor',
-      iotStationId: params.station.id,
-      waterDepthCm: params.payload.waterLevelCm,
+    const { data: recalc } = await this.client.rpc(TRAMDS_RPCS.RECALCULATE_STATION_TRUST_SCORE, {
+      p_station_id: stationId,
     });
-
-    return { readingRecorded: true, incidentId: created.id };
-  }
-
-  async purgeExpiredIncidentImages(ttlDays: number): Promise<PurgeExpiredResult> {
-    const { data, error } = await this.client.rpc(TRAMDS_RPCS.GET_EXPIRED_INCIDENT_IMAGES, {
-      p_ttl_days: ttlDays,
-      p_limit: 200,
-    });
-
-    if (error) {
-      throw new AppError(500, 'TTL_QUERY_FAILED', 'Không thể truy vấn danh sách ảnh sự cố hết hạn.');
-    }
-
-    const candidates = (data ?? []) as Array<{ incident_id: string; image_path: string }>;
-    let purgedImagesCount = 0;
-    let failedDeletions = 0;
-
-    if (candidates.length > 0) {
-      const paths = candidates.map((c) => c.image_path).filter(Boolean);
-      const { error: rmError } = await this.client.storage
-        .from(TRAMDS_STORAGE.INCIDENTS_BUCKET)
-        .remove(paths);
-
-      if (rmError) {
-        failedDeletions = paths.length;
-      } else {
-        const ids = candidates.map((c) => c.incident_id);
-        await this.client
-          .from(TRAMDS_TABLES.INCIDENTS)
-          .update({
-            image_url: null,
-            image_purged_at: new Date().toISOString(),
-          })
-          .in('id', ids);
-        purgedImagesCount = ids.length;
-      }
-    }
-
-    const { data: expiredCount } = await this.client.rpc('tramds_housekeeping_expire_incidents');
+    const row = (Array.isArray(recalc) ? recalc[0] : recalc) as
+      | { new_trust_score?: number; new_monitoring_tier?: 'hot' | 'stable' | 'cold' }
+      | undefined;
 
     return {
-      purgedImagesCount,
-      expiredIncidentsMarked: typeof expiredCount === 'number' ? expiredCount : 0,
-      failedDeletions,
+      review: data as StationReviewRecord,
+      newTrustScore: Number(row?.new_trust_score ?? 50),
+      newMonitoringTier: row?.new_monitoring_tier ?? 'hot',
     };
   }
 
-  async createPartnerLead(params: {
-    input: CreatePartnerLeadInput;
-    phoneEncrypted: string;
-    phoneMasked: string;
-    leadScore: number;
-    leadTier: 'hot' | 'warm' | 'cold';
-  }): Promise<{ id: string; leadScore: number; leadTier: 'hot' | 'warm' | 'cold' }> {
+  async createStationClaim(params: {
+    stationId: string;
+    claimantName: string;
+    claimantPhoneEncrypted: string;
+    claimantPhoneMasked: string;
+    proofNote: string;
+    deviceHash: string;
+  }): Promise<{ id: string }> {
     const { data, error } = await this.client
-      .from(TRAMDS_TABLES.PARTNER_LEADS)
+      .from(TRAMDS_TABLES.STATION_CLAIMS)
       .insert({
-        lead_type: params.input.leadType,
-        full_name: params.input.fullName,
-        phone_encrypted: params.phoneEncrypted,
-        phone_masked: params.phoneMasked,
-        province_slug: params.input.provinceSlug,
-        ward_slug: params.input.wardSlug ?? '',
-        service_category: params.input.serviceCategory ?? null,
-        has_physical_shop: params.input.hasPhysicalShop,
-        years_experience: params.input.yearsExperience,
-        response_speed_mins: params.input.responseSpeedMins ?? null,
-        lead_score: params.leadScore,
-        lead_tier: params.leadTier,
-        notes: params.input.notes ?? '',
-        status: params.leadTier === 'cold' ? 'waitlisted' : 'new',
+        station_id: params.stationId,
+        claimant_name: params.claimantName,
+        claimant_phone_encrypted: params.claimantPhoneEncrypted,
+        claimant_phone_masked: params.claimantPhoneMasked,
+        proof_note: params.proofNote,
+        device_hash: params.deviceHash,
+        status: 'pending',
       })
       .select('id')
       .single();
 
     if (error || !data) {
-      throw new AppError(500, 'LEAD_INSERT_FAILED', 'Không thể gửi đăng ký đối tác lúc này.');
+      throw new AppError(500, 'CLAIM_FAILED', 'Không thể gửi yêu cầu xác nhận chủ cơ sở.');
     }
-    return { id: String(data.id), leadScore: params.leadScore, leadTier: params.leadTier };
+    return { id: String(data.id) };
   }
 
-  async searchWards(
-    query: string,
-    provinceSlug?: string,
-  ): Promise<Array<WardRecord & { province_slug: string; province_name: string }>> {
-    const cleaned = query.trim().toLowerCase();
-    let req = this.client
-      .from(TRAMDS_TABLES.WARDS)
-      .select(
-        `id, province_id, code, slug, name, ward_type, legacy_names, legacy_district, merger_note, center_lat, center_lng, flood_risk_level, emergency_contacts, ${TRAMDS_TABLES.PROVINCES}!inner(slug, name)`,
-      )
-      .limit(25);
-
-    if (provinceSlug) {
-      req = req.eq(`${TRAMDS_TABLES.PROVINCES}.slug`, provinceSlug);
+  async toggleStationOnDuty(
+    stationId: string,
+    isOnDuty: boolean,
+  ): Promise<{ stationId: string; isOnDuty: boolean; updatedAt: string }> {
+    const { data, error } = await this.client
+      .from(TRAMDS_TABLES.STATIONS)
+      .update({ is_on_duty: isOnDuty })
+      .eq('id', stationId)
+      .select('id, is_on_duty, updated_at')
+      .single();
+    if (error || !data) {
+      throw new AppError(404, 'STATION_NOT_FOUND', 'Không tìm thấy Trạm để cập nhật trực chiến.');
     }
-
-    const { data, error } = await req;
-    if (error) {
-      throw new AppError(500, 'WARD_SEARCH_FAILED', 'Không thể tra cứu phường/xã lúc này.');
-    }
-
-    type JoinedWard = WardRecord & {
-      tramds_provinces: { slug: string; name: string } | Array<{ slug: string; name: string }>;
+    return {
+      stationId: String(data.id),
+      isOnDuty: Boolean(data.is_on_duty),
+      updatedAt: String(data.updated_at),
     };
+  }
 
-    const rows = ((data ?? []) as unknown as JoinedWard[]).map((row) => {
-      const prov = Array.isArray(row.tramds_provinces)
-        ? row.tramds_provinces[0]
-        : row.tramds_provinces;
-      return {
-        ...row,
-        province_slug: prov?.slug ?? 'can-tho',
-        province_name: prov?.name ?? 'TP. Cần Thơ',
-      };
-    });
+  async getAdminProfileByUserId(userId: string): Promise<AdminProfileRecord | null> {
+    const { data } = await this.client
+      .from(TRAMDS_TABLES.ADMIN_PROFILES)
+      .select('user_id, email, full_name, role, assigned_province_ids, is_active')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!data) return null;
+    return {
+      user_id: String(data.user_id),
+      email: String(data.email),
+      full_name: String(data.full_name),
+      role: data.role as 'root_admin' | 'local_admin',
+      assigned_province_slugs: data.role === 'root_admin' ? ['*'] : ['can-tho'],
+      is_active: Boolean(data.is_active),
+    };
+  }
 
-    if (!cleaned) return rows;
-    return rows.filter((w) => {
-      const hay = [
-        w.name,
-        w.slug,
-        w.legacy_district ?? '',
-        ...(w.legacy_names ?? []),
-        w.merger_note ?? '',
-      ]
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(cleaned);
+  async listSourceCandidates(filters: {
+    status?: string;
+    provinceSlug?: string;
+  }): Promise<SourceCandidateRecord[]> {
+    let q = this.client
+      .from(TRAMDS_TABLES.SOURCE_CANDIDATES)
+      .select(
+        `id, display_name, category, address_text, lat, lng, phone_masked, source_type, source_url, raw_excerpt, feedback_positive_count, feedback_negative_count, ai_feedback_summary, status, admin_notes, created_at, ${TRAMDS_TABLES.PROVINCES}!inner(slug)`,
+      )
+      .order('created_at', { ascending: false })
+      .limit(80);
+
+    if (filters.status && filters.status !== 'all') q = q.eq('status', filters.status);
+    if (filters.provinceSlug && filters.provinceSlug !== '*') {
+      q = q.eq(`${TRAMDS_TABLES.PROVINCES}.slug`, filters.provinceSlug);
+    }
+
+    const { data, error } = await q;
+    if (error) throw new AppError(500, 'SOURCES_LIST_FAILED', 'Không thể tải hàng đợi nguồn.');
+
+    type JoinedRow = Omit<SourceCandidateRecord, 'province_slug'> & {
+      tramds_provinces: { slug: string } | Array<{ slug: string }>;
+    };
+    return ((data ?? []) as unknown as JoinedRow[]).map((r) => {
+      const p = Array.isArray(r.tramds_provinces) ? r.tramds_provinces[0] : r.tramds_provinces;
+      return { ...r, province_slug: p?.slug ?? 'can-tho' };
     });
+  }
+
+  async createSourceCandidate(params: {
+    displayName: string;
+    category: StationCategoryId;
+    provinceSlug: string;
+    addressText: string;
+    lat: number;
+    lng: number;
+    phoneEncrypted: string | null;
+    phoneMasked: string;
+    sourceType: 'osm_overpass' | 'admin_quick_import' | 'demand_gap_task';
+    sourceUrl: string | null;
+    rawExcerpt: string;
+    feedbackPositiveCount: number;
+    feedbackNegativeCount: number;
+    aiFeedbackSummary: string;
+    adminNotes?: string;
+  }): Promise<SourceCandidateRecord> {
+    const provinceId = await this.getProvinceIdBySlug(params.provinceSlug);
+    const { data, error } = await this.client
+      .from(TRAMDS_TABLES.SOURCE_CANDIDATES)
+      .insert({
+        display_name: params.displayName,
+        category: params.category,
+        province_id: provinceId,
+        address_text: params.addressText,
+        lat: params.lat,
+        lng: params.lng,
+        phone_encrypted: params.phoneEncrypted,
+        phone_masked: params.phoneMasked,
+        source_type: params.sourceType,
+        external_ref: `${params.sourceType}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        source_url: params.sourceUrl,
+        raw_excerpt: params.rawExcerpt,
+        feedback_positive_count: params.feedbackPositiveCount,
+        feedback_negative_count: params.feedbackNegativeCount,
+        ai_feedback_summary: params.aiFeedbackSummary,
+        status: 'pending',
+        admin_notes: params.adminNotes ?? '',
+      })
+      .select(
+        'id, display_name, category, address_text, lat, lng, phone_masked, source_type, source_url, raw_excerpt, feedback_positive_count, feedback_negative_count, ai_feedback_summary, status, admin_notes, created_at',
+      )
+      .single();
+
+    if (error || !data) {
+      throw new AppError(500, 'SOURCE_INSERT_FAILED', 'Không thể thêm ứng viên nguồn vào hàng đợi.');
+    }
+    return { ...(data as Omit<SourceCandidateRecord, 'province_slug'>), province_slug: params.provinceSlug };
+  }
+
+  async updateSourceCandidate(
+    candidateId: string,
+    input: AdminUpdateCandidateInput,
+  ): Promise<SourceCandidateRecord> {
+    const { data, error } = await this.client
+      .from(TRAMDS_TABLES.SOURCE_CANDIDATES)
+      .update({
+        status: input.status,
+        admin_notes: input.adminNotes,
+        feedback_positive_count: input.feedbackPositiveCount,
+        feedback_negative_count: input.feedbackNegativeCount,
+      })
+      .eq('id', candidateId)
+      .select(
+        'id, display_name, category, address_text, lat, lng, phone_masked, source_type, source_url, raw_excerpt, feedback_positive_count, feedback_negative_count, ai_feedback_summary, status, admin_notes, created_at',
+      )
+      .single();
+
+    if (error || !data) {
+      throw new AppError(404, 'CANDIDATE_NOT_FOUND', 'Không tìm thấy nguồn cần cập nhật.');
+    }
+    return { ...(data as Omit<SourceCandidateRecord, 'province_slug'>), province_slug: 'can-tho' };
+  }
+
+  async promoteCandidateToStation(
+    candidateId: string,
+    input: AdminPromoteCandidateInput & { phoneEncrypted: string; phoneMasked: string },
+  ): Promise<StationPublicRecord> {
+    const { data: cand } = await this.client
+      .from(TRAMDS_TABLES.SOURCE_CANDIDATES)
+      .select('id, province_id, ward_id, source_type')
+      .eq('id', candidateId)
+      .maybeSingle();
+
+    const provinceId = cand?.province_id
+      ? String(cand.province_id)
+      : await this.getProvinceIdBySlug('can-tho');
+    const slug = `${slugifyVi(input.displayName)}-${Date.now().toString(36).slice(-4)}`;
+    const initialTrust = input.tier === 'verified_anchor' ? 72 : 42;
+
+    const { data: station, error } = await this.client
+      .from(TRAMDS_TABLES.STATIONS)
+      .insert({
+        slug,
+        display_name: input.displayName,
+        category: input.category,
+        tier: input.tier,
+        status: 'active',
+        trust_score: initialTrust,
+        monitoring_tier: 'hot',
+        anchor_mode: input.anchorMode,
+        is_on_duty: input.isOnDuty,
+        province_id: provinceId,
+        ward_id: cand?.ward_id ?? null,
+        address_text: input.addressText,
+        lat: input.lat,
+        lng: input.lng,
+        service_radius_m: input.serviceRadiusMeters,
+        operating_hours: { label: input.operatingHoursLabel ?? '07:00 - 22:00' },
+        is_late_night: input.isLateNight,
+        price_min: input.priceMin,
+        price_max: input.priceMax,
+        price_note: input.priceNote || null,
+        phone_encrypted: input.phoneEncrypted,
+        phone_masked: input.phoneMasked,
+        source_origin: cand?.source_type ?? 'admin_verified',
+        last_verified_at: input.tier === 'verified_anchor' ? new Date().toISOString() : null,
+      })
+      .select(
+        'id, slug, display_name, category, tier, status, trust_score, monitoring_tier, anchor_mode, is_on_duty, lat, lng, address_text, service_radius_m, operating_hours, is_late_night, price_min, price_max, price_note, phone_masked, source_origin, reviews_count, helpful_rate, last_verified_at',
+      )
+      .single();
+
+    if (error || !station) {
+      throw new AppError(500, 'PROMOTE_FAILED', 'Không thể tạo Trạm mới từ ứng viên nguồn.');
+    }
+
+    if (cand?.id) {
+      await this.client
+        .from(TRAMDS_TABLES.SOURCE_CANDIDATES)
+        .update({ status: 'approved', promoted_station_id: station.id })
+        .eq('id', cand.id);
+    }
+
+    return station as StationPublicRecord;
+  }
+
+  async listAllStationsForAdmin(provinceSlug?: string): Promise<StationPublicRecord[]> {
+    let q = this.client
+      .from(TRAMDS_TABLES.STATIONS)
+      .select(
+        'id, slug, display_name, category, tier, status, trust_score, monitoring_tier, anchor_mode, is_on_duty, lat, lng, address_text, service_radius_m, operating_hours, is_late_night, price_min, price_max, price_note, phone_masked, source_origin, reviews_count, helpful_rate, last_verified_at',
+      )
+      .order('tier', { ascending: false })
+      .order('trust_score', { ascending: false })
+      .limit(100);
+
+    if (provinceSlug && provinceSlug !== '*') {
+      const pid = await this.getProvinceIdBySlug(provinceSlug);
+      q = q.eq('province_id', pid);
+    }
+
+    const { data, error } = await q;
+    if (error) throw new AppError(500, 'STATIONS_ADMIN_LIST_FAILED', 'Không thể tải danh sách Trạm.');
+    return (data ?? []) as StationPublicRecord[];
+  }
+
+  async updateStationAnchor(
+    stationId: string,
+    input: AdminUpdateStationAnchorInput,
+  ): Promise<StationPublicRecord> {
+    const patch: Record<string, unknown> = {};
+    if (input.lat !== undefined) patch.lat = input.lat;
+    if (input.lng !== undefined) patch.lng = input.lng;
+    if (input.serviceRadiusMeters !== undefined) patch.service_radius_m = input.serviceRadiusMeters;
+    if (input.tier !== undefined) {
+      patch.tier = input.tier;
+      if (input.tier === 'verified_anchor') patch.last_verified_at = new Date().toISOString();
+    }
+    if (input.status !== undefined) patch.status = input.status;
+    if (input.anchorMode !== undefined) patch.anchor_mode = input.anchorMode;
+    if (input.isLateNight !== undefined) patch.is_late_night = input.isLateNight;
+    if (input.isOnDuty !== undefined) patch.is_on_duty = input.isOnDuty;
+    if (input.priceMin !== undefined) patch.price_min = input.priceMin;
+    if (input.priceMax !== undefined) patch.price_max = input.priceMax;
+    if (input.operatingHoursLabel !== undefined) {
+      patch.operating_hours = { label: input.operatingHoursLabel };
+    }
+
+    const { data, error } = await this.client
+      .from(TRAMDS_TABLES.STATIONS)
+      .update(patch)
+      .eq('id', stationId)
+      .select(
+        'id, slug, display_name, category, tier, status, trust_score, monitoring_tier, anchor_mode, is_on_duty, lat, lng, address_text, service_radius_m, operating_hours, is_late_night, price_min, price_max, price_note, phone_masked, source_origin, reviews_count, helpful_rate, last_verified_at',
+      )
+      .single();
+
+    if (error || !data) {
+      throw new AppError(404, 'STATION_NOT_FOUND', 'Không tìm thấy Trạm cần gắn Neo.');
+    }
+
+    if (input.tier !== undefined) {
+      await this.client.rpc(TRAMDS_RPCS.RECALCULATE_STATION_TRUST_SCORE, { p_station_id: stationId });
+    }
+
+    return data as StationPublicRecord;
+  }
+
+  async getDemandGapHotspots(
+    provinceSlug?: string,
+    days = 30,
+  ): Promise<DemandGapHotspotRecord[]> {
+    const provinceId =
+      provinceSlug && provinceSlug !== '*' ? await this.getProvinceIdBySlug(provinceSlug) : null;
+    const { data, error } = await this.client.rpc(TRAMDS_RPCS.GET_DEMAND_GAP_HOTSPOTS, {
+      p_province_id: provinceId,
+      p_days: days,
+    });
+    if (error) {
+      throw new AppError(500, 'DEMAND_GAP_QUERY_FAILED', 'Không thể tải Bản đồ Nhu cầu Trống.');
+    }
+    return ((data ?? []) as Array<Omit<DemandGapHotspotRecord, 'id'>>).map((row, idx) => ({
+      ...row,
+      id: `gap-${idx}-${row.category}`,
+    }));
+  }
+
+  async listAdminProfiles(): Promise<AdminProfileRecord[]> {
+    const { data, error } = await this.client
+      .from(TRAMDS_TABLES.ADMIN_PROFILES)
+      .select('user_id, email, full_name, role, is_active')
+      .order('created_at', { ascending: false });
+    if (error) throw new AppError(500, 'ADMIN_LIST_FAILED', 'Không thể tải danh sách Admin.');
+    return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+      user_id: String(r.user_id),
+      email: String(r.email),
+      full_name: String(r.full_name),
+      role: r.role as 'root_admin' | 'local_admin',
+      assigned_province_slugs: r.role === 'root_admin' ? ['*'] : ['can-tho'],
+      is_active: Boolean(r.is_active),
+    }));
+  }
+
+  async upsertAdminProfile(input: RootAdminUpsertProfileInput): Promise<AdminProfileRecord> {
+    const provinceIds: string[] = [];
+    for (const slug of input.assignedProvinceSlugs) {
+      if (slug !== '*') provinceIds.push(await this.getProvinceIdBySlug(slug));
+    }
+
+    const { data, error } = await this.client
+      .from(TRAMDS_TABLES.ADMIN_PROFILES)
+      .upsert(
+        {
+          user_id: crypto.randomUUID(),
+          email: input.email,
+          full_name: input.fullName,
+          role: input.role,
+          assigned_province_ids: provinceIds,
+          is_active: input.isActive,
+        },
+        { onConflict: 'email' },
+      )
+      .select('user_id, email, full_name, role, is_active')
+      .single();
+
+    if (error || !data) {
+      throw new AppError(500, 'ADMIN_UPSERT_FAILED', 'Không thể cập nhật tài khoản Admin.');
+    }
+    return {
+      user_id: String(data.user_id),
+      email: String(data.email),
+      full_name: String(data.full_name),
+      role: data.role as 'root_admin' | 'local_admin',
+      assigned_province_slugs: input.assignedProvinceSlugs,
+      is_active: Boolean(data.is_active),
+    };
+  }
+
+  async getSystemTelemetry(): Promise<SystemTelemetryStats> {
+    const [allSt, t1St, hotSt, pendCand, openGap, pendClaims] = await Promise.all([
+      this.client.from(TRAMDS_TABLES.STATIONS).select('id', { count: 'exact', head: true }),
+      this.client
+        .from(TRAMDS_TABLES.STATIONS)
+        .select('id', { count: 'exact', head: true })
+        .eq('tier', 'verified_anchor'),
+      this.client
+        .from(TRAMDS_TABLES.STATIONS)
+        .select('id', { count: 'exact', head: true })
+        .eq('monitoring_tier', 'hot'),
+      this.client
+        .from(TRAMDS_TABLES.SOURCE_CANDIDATES)
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'pending'),
+      this.client
+        .from(TRAMDS_TABLES.UNMET_DEMANDS)
+        .select('id', { count: 'exact', head: true })
+        .is('resolved_station_id', null),
+      this.client
+        .from(TRAMDS_TABLES.STATION_CLAIMS)
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'pending'),
+    ]);
+
+    const total = allSt.count ?? 0;
+    const tier1 = t1St.count ?? 0;
+    return {
+      totalStations: total,
+      tier1Stations: tier1,
+      tier2Stations: Math.max(0, total - tier1),
+      hotMonitoringCount: hotSt.count ?? 0,
+      pendingCandidatesCount: pendCand.count ?? 0,
+      openUnmetDemandsCount: openGap.count ?? 0,
+      pendingClaimsCount: pendClaims.count ?? 0,
+    };
+  }
+
+  async runReputationSweep(): Promise<ReputationSweepResult> {
+    const { data, error } = await this.client.rpc(TRAMDS_RPCS.RUN_REPUTATION_SWEEP);
+    if (error) throw new AppError(500, 'SWEEP_FAILED', 'Lỗi khi chạy quét uy tín phân tầng.');
+    const row = (Array.isArray(data) ? data[0] : data) as Record<string, number> | undefined;
+    return {
+      hotStationsFlagged: row?.hot_stations_flagged ?? 0,
+      staleStationsEscalated: row?.stale_stations_escalated ?? 0,
+      prunedVoiceLogs: row?.pruned_voice_logs ?? 0,
+      prunedCallSessions: row?.pruned_call_sessions ?? 0,
+    };
   }
 }

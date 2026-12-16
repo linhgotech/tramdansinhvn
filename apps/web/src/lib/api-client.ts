@@ -1,218 +1,90 @@
-import {
-  TRAMDS_RPCS,
-  type ConfirmIncidentInput,
-  type CreateIncidentInput,
-  type CreatePartnerLeadInput,
-  type CreateReviewInput,
-  type IncidentCategory,
-  type IncidentPublicRecord,
-  type ProviderPublicRecord,
-  type ProviderReviewRecord,
-  type RevealPhoneResponse,
-  type ServiceCategoryId,
+import type {
+  AdminParseImportInput,
+  AdminProfileRecord,
+  AdminPromoteCandidateInput,
+  AdminUpdateCandidateInput,
+  AdminUpdateStationAnchorInput,
+  CreateStationClaimInput,
+  CreateStationReviewInput,
+  DemandGapHotspotRecord,
+  RevealPhoneResponse,
+  RootAdminUpsertProfileInput,
+  SourceCandidateRecord,
+  StationCategoryId,
+  StationPublicRecord,
+  VoiceResolveInput,
+  VoiceResolveResponse,
 } from '@tram-dan-sinh/shared';
-import { getPublicSupabaseClient } from './supabase-browser';
-import { FALLBACK_PROVIDERS, getFallbackIncidents } from './fallback-data';
 import { getOrCreateDeviceHash } from './device';
+import { FALLBACK_STATIONS } from './fallback-data';
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
-const INCIDENTS_CACHE_KEY = 'tramds_cache_incidents_v1';
-const PROVIDERS_CACHE_KEY = 'tramds_cache_providers_v1';
 
-export interface DataFetchOutcome<T> {
-  data: T;
-  source: 'supabase' | 'api' | 'offline_cache' | 'fallback';
-  cachedAt?: string;
-}
+async function requestApi<T>(
+  path: string,
+  init?: RequestInit & { adminToken?: string },
+): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'x-device-hash': getOrCreateDeviceHash(),
+    ...(init?.headers as Record<string, string> | undefined),
+  };
 
-function saveCache<T>(key: string, data: T): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(
-      key,
-      JSON.stringify({ savedAt: new Date().toISOString(), data }),
-    );
-  } catch {
-    // Ignore quota errors
+  if (init?.adminToken) {
+    if (init.adminToken.startsWith('apikey:')) {
+      headers['x-admin-api-key'] = init.adminToken.slice(7);
+    } else {
+      headers.Authorization = `Bearer ${init.adminToken}`;
+    }
   }
-}
 
-function readCache<T>(key: string): { savedAt: string; data: T } | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return null;
-    return JSON.parse(raw) as { savedAt: string; data: T };
-  } catch {
-    return null;
-  }
-}
-
-async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const deviceHash = getOrCreateDeviceHash();
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      'x-device-hash': deviceHash,
-      ...(init?.headers ?? {}),
-    },
-  });
-
-  const payload = (await res.json().catch(() => ({}))) as {
+  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const body = (await res.json().catch(() => ({}))) as {
     data?: T;
-    error?: { code?: string; message?: string };
+    error?: { message?: string };
   };
 
   if (!res.ok) {
-    throw new Error(payload.error?.message ?? `Lỗi kết nối máy chủ (${res.status})`);
+    throw new Error(body.error?.message ?? `Lỗi kết nối máy chủ (${res.status})`);
   }
-  return payload.data as T;
+  return body.data as T;
 }
 
-/**
- * Read-Heavy Path: Prefers direct Supabase PostGIS RPC (avoids Render Free cold start),
- * falls back to Fastify API, then localStorage PWA Offline Cache, then Can Tho fallback.
- */
-export async function fetchNearbyIncidents(params: {
+export async function postVoiceResolve(
+  input: Omit<VoiceResolveInput, 'deviceHash'>,
+): Promise<VoiceResolveResponse> {
+  return requestApi<VoiceResolveResponse>('/api/v1/voice/resolve', {
+    method: 'POST',
+    body: JSON.stringify({ ...input, deviceHash: getOrCreateDeviceHash() }),
+  });
+}
+
+export async function fetchNearbyStations(params: {
   lat: number;
   lng: number;
-  radiusMeters?: number;
-  category?: IncidentCategory;
-}): Promise<DataFetchOutcome<IncidentPublicRecord[]>> {
-  const radius = params.radiusMeters ?? 12_000;
-
-  // 1. Direct Supabase PostGIS Read (0ms Render cold start!)
-  const supabase = getPublicSupabaseClient();
-  if (supabase) {
-    const { data, error } = await supabase.rpc(TRAMDS_RPCS.GET_NEARBY_INCIDENTS, {
-      p_lat: params.lat,
-      p_lng: params.lng,
-      p_radius_meters: radius,
-      p_category: params.category ?? null,
-    });
-    if (!error && Array.isArray(data)) {
-      const typed = data as IncidentPublicRecord[];
-      saveCache(INCIDENTS_CACHE_KEY, typed);
-      return { data: typed, source: 'supabase' };
-    }
-  }
-
-  // 2. API Read Fallback
+  category?: StationCategoryId;
+  maxRadiusMeters?: number;
+}): Promise<StationPublicRecord[]> {
   try {
     const qs = new URLSearchParams({
       lat: String(params.lat),
       lng: String(params.lng),
-      radiusMeters: String(radius),
+      maxRadiusMeters: String(params.maxRadiusMeters ?? 6000),
     });
     if (params.category) qs.set('category', params.category);
-    const data = await apiRequest<IncidentPublicRecord[]>(`/api/v1/incidents/nearby?${qs}`);
-    saveCache(INCIDENTS_CACHE_KEY, data);
-    return { data, source: 'api' };
+    return await requestApi<StationPublicRecord[]>(`/api/v1/stations/nearby?${qs}`);
   } catch {
-    const cached = readCache<IncidentPublicRecord[]>(INCIDENTS_CACHE_KEY);
-    if (cached) {
-      return { data: cached.data, source: 'offline_cache', cachedAt: cached.savedAt };
-    }
-    return { data: getFallbackIncidents(), source: 'fallback' };
+    return params.category
+      ? FALLBACK_STATIONS.filter((s) => s.category === params.category)
+      : FALLBACK_STATIONS;
   }
 }
 
-export async function fetchNearbyProviders(params: {
-  lat: number;
-  lng: number;
-  radiusMeters?: number;
-  category?: ServiceCategoryId;
-  verifiedOnly?: boolean;
-}): Promise<DataFetchOutcome<ProviderPublicRecord[]>> {
-  const radius = params.radiusMeters ?? 5_000;
-
-  const supabase = getPublicSupabaseClient();
-  if (supabase) {
-    const { data, error } = await supabase.rpc(TRAMDS_RPCS.GET_NEARBY_PROVIDERS, {
-      p_lat: params.lat,
-      p_lng: params.lng,
-      p_radius_meters: radius,
-      p_category: params.category ?? null,
-      p_verified_only: params.verifiedOnly ?? false,
-      p_limit: 25,
-    });
-    if (!error && Array.isArray(data)) {
-      const typed = data as ProviderPublicRecord[];
-      saveCache(PROVIDERS_CACHE_KEY, typed);
-      return { data: typed, source: 'supabase' };
-    }
-  }
-
-  try {
-    const qs = new URLSearchParams({
-      lat: String(params.lat),
-      lng: String(params.lng),
-      radiusMeters: String(radius),
-      verifiedOnly: String(Boolean(params.verifiedOnly)),
-    });
-    if (params.category) qs.set('category', params.category);
-    const data = await apiRequest<ProviderPublicRecord[]>(`/api/v1/providers/nearby?${qs}`);
-    saveCache(PROVIDERS_CACHE_KEY, data);
-    return { data, source: 'api' };
-  } catch {
-    const cached = readCache<ProviderPublicRecord[]>(PROVIDERS_CACHE_KEY);
-    if (cached) {
-      const filtered = params.category
-        ? cached.data.filter(
-            (p) =>
-              p.service_category === params.category ||
-              p.secondary_categories.includes(params.category!),
-          )
-        : cached.data;
-      return { data: filtered, source: 'offline_cache', cachedAt: cached.savedAt };
-    }
-
-    const fallback = params.category
-      ? FALLBACK_PROVIDERS.filter(
-          (p) =>
-            p.service_category === params.category ||
-            p.secondary_categories.includes(params.category!),
-        )
-      : FALLBACK_PROVIDERS;
-    return { data: fallback, source: 'fallback' };
-  }
-}
-
-export async function postReportIncident(
-  input: CreateIncidentInput,
-): Promise<IncidentPublicRecord> {
-  return apiRequest<IncidentPublicRecord>('/api/v1/incidents', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
-export async function postConfirmIncident(
-  incidentId: string,
-  input: ConfirmIncidentInput,
-): Promise<{
-  incident_id: string;
-  new_confidence_score: number;
-  new_status: string;
-  confirmations_count: number;
-  denials_count: number;
-}> {
-  return apiRequest(`/api/v1/incidents/${incidentId}/confirm`, {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
-export async function postRevealPhone(
-  providerId: string,
-  params: {
-    turnstileToken: string;
-    callerLat?: number;
-    callerLng?: number;
-  },
+export async function postRevealStationPhone(
+  stationId: string,
+  params: { turnstileToken: string; callerLat?: number; callerLng?: number },
 ): Promise<RevealPhoneResponse> {
-  return apiRequest<RevealPhoneResponse>(`/api/v1/providers/${providerId}/reveal-phone`, {
+  return requestApi<RevealPhoneResponse>(`/api/v1/stations/${stationId}/reveal-phone`, {
     method: 'POST',
     body: JSON.stringify({
       deviceHash: getOrCreateDeviceHash(),
@@ -223,27 +95,142 @@ export async function postRevealPhone(
   });
 }
 
-export async function postProviderReview(
-  providerId: string,
-  input: Omit<CreateReviewInput, 'deviceHash'>,
-): Promise<ProviderReviewRecord> {
-  return apiRequest<ProviderReviewRecord>(`/api/v1/providers/${providerId}/reviews`, {
+export async function postStationReview(
+  stationId: string,
+  input: Omit<CreateStationReviewInput, 'deviceHash'>,
+): Promise<{ newTrustScore: number; newMonitoringTier: string }> {
+  return requestApi(`/api/v1/stations/${stationId}/reviews`, {
     method: 'POST',
-    body: JSON.stringify({
-      ...input,
-      deviceHash: getOrCreateDeviceHash(),
-    }),
+    body: JSON.stringify({ ...input, deviceHash: getOrCreateDeviceHash() }),
   });
 }
 
-export async function postPartnerLead(input: CreatePartnerLeadInput): Promise<{
-  id: string;
-  leadScore: number;
-  leadTier: 'hot' | 'warm' | 'cold';
-  nextActionMessage: string;
-}> {
-  return apiRequest('/api/v1/partners/leads', {
+export async function postStationClaim(
+  stationId: string,
+  input: Omit<CreateStationClaimInput, 'deviceHash'>,
+): Promise<{ id: string; message: string }> {
+  return requestApi(`/api/v1/stations/${stationId}/claim`, {
     method: 'POST',
+    body: JSON.stringify({ ...input, deviceHash: getOrCreateDeviceHash() }),
+  });
+}
+
+export async function patchPartnerOnDuty(
+  stationId: string,
+  isOnDuty: boolean,
+): Promise<{ stationId: string; isOnDuty: boolean; updatedAt: string }> {
+  return requestApi(`/api/v1/partner/stations/${stationId}/on-duty`, {
+    method: 'PATCH',
+    body: JSON.stringify({ isOnDuty }),
+  });
+}
+
+// ---- Admin & Root Admin Portal API Helpers ----
+export async function adminFetchSources(
+  adminToken: string,
+  status = 'all',
+): Promise<SourceCandidateRecord[]> {
+  return requestApi(`/api/v1/admin/sources?status=${encodeURIComponent(status)}`, { adminToken });
+}
+
+export async function adminParseQuickImport(
+  adminToken: string,
+  input: AdminParseImportInput,
+): Promise<SourceCandidateRecord> {
+  return requestApi('/api/v1/admin/sources/parse-import', {
+    method: 'POST',
+    adminToken,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function adminUpdateSourceStatus(
+  adminToken: string,
+  candidateId: string,
+  input: AdminUpdateCandidateInput,
+): Promise<SourceCandidateRecord> {
+  return requestApi(`/api/v1/admin/sources/${candidateId}`, {
+    method: 'PATCH',
+    adminToken,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function adminPromoteSource(
+  adminToken: string,
+  candidateId: string,
+  input: AdminPromoteCandidateInput,
+): Promise<StationPublicRecord> {
+  return requestApi(`/api/v1/admin/sources/${candidateId}/promote`, {
+    method: 'POST',
+    adminToken,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function adminFetchStations(adminToken: string): Promise<StationPublicRecord[]> {
+  return requestApi('/api/v1/admin/stations', { adminToken });
+}
+
+export async function adminUpdateStationAnchor(
+  adminToken: string,
+  stationId: string,
+  input: AdminUpdateStationAnchorInput,
+): Promise<StationPublicRecord> {
+  return requestApi(`/api/v1/admin/stations/${stationId}/anchor`, {
+    method: 'PATCH',
+    adminToken,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function adminFetchDemandGaps(
+  adminToken: string,
+): Promise<DemandGapHotspotRecord[]> {
+  return requestApi('/api/v1/admin/demand-gaps', { adminToken });
+}
+
+export async function adminCreateDemandGapTask(
+  adminToken: string,
+  input: {
+    category: StationCategoryId;
+    provinceSlug: string;
+    wardName: string;
+    lat: number;
+    lng: number;
+    note: string;
+  },
+): Promise<SourceCandidateRecord> {
+  return requestApi('/api/v1/admin/demand-gaps/create-task', {
+    method: 'POST',
+    adminToken,
+    body: JSON.stringify(input),
+  });
+}
+
+export async function adminFetchTelemetry(adminToken: string): Promise<{
+  totalStations: number;
+  tier1Stations: number;
+  tier2Stations: number;
+  hotMonitoringCount: number;
+  pendingCandidatesCount: number;
+  openUnmetDemandsCount: number;
+  pendingClaimsCount: number;
+}> {
+  return requestApi('/api/v1/admin/telemetry', { adminToken });
+}
+
+export async function rootFetchAdminProfiles(adminToken: string): Promise<AdminProfileRecord[]> {
+  return requestApi('/api/v1/admin/root/profiles', { adminToken });
+}
+
+export async function rootUpsertAdminProfile(
+  adminToken: string,
+  input: RootAdminUpsertProfileInput,
+): Promise<AdminProfileRecord> {
+  return requestApi('/api/v1/admin/root/profiles', {
+    method: 'POST',
+    adminToken,
     body: JSON.stringify(input),
   });
 }

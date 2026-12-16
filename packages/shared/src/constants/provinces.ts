@@ -14,6 +14,7 @@ export const CAN_THO_CENTER = {
   lng: 105.787582,
   defaultZoom: 13.5,
   provinceSlug: 'can-tho',
+  label: 'Trung tâm TP. Cần Thơ (Ninh Kiều)',
 } as const;
 
 export const VIETNAM_GEO_BOUNDS = {
@@ -23,10 +24,6 @@ export const VIETNAM_GEO_BOUNDS = {
   maxLng: 109.5,
 } as const;
 
-/**
- * 34 tỉnh/thành phố và tổng 3.321 đơn vị hành chính cấp xã/phường toàn quốc.
- * Giai đoạn 1 kích hoạt trọng điểm tại TP. Cần Thơ.
- */
 export const VIETNAM_34_PROVINCES: readonly ProvinceSeedMeta[] = [
   { code: 'CT', slug: 'can-tho', name: 'TP. Cần Thơ', region: 'Mekong Delta', centerLat: 10.0342, centerLng: 105.7876, wardCount: 103, isPhase1Launch: true },
   { code: 'HCM', slug: 'ho-chi-minh', name: 'TP. Hồ Chí Minh', region: 'Southeast', centerLat: 10.7769, centerLng: 106.7009, wardCount: 168, isPhase1Launch: false },

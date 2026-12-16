@@ -25,36 +25,39 @@ declare global {
 interface TurnstileChallengeProps {
   onToken: (token: string) => void;
   onError?: (message: string) => void;
+  compactLabel?: string;
 }
 
-const TURNSTILE_SCRIPT_ID = 'tramds-cloudflare-turnstile-script';
+const SCRIPT_ID = 'tramds-v2-turnstile-script';
 
-function ensureTurnstileScript(): Promise<void> {
+function loadTurnstileScript(): Promise<void> {
   return new Promise((resolve, reject) => {
     if (typeof window === 'undefined') return reject(new Error('No window'));
     if (window.turnstile) return resolve();
-
-    const existing = document.getElementById(TURNSTILE_SCRIPT_ID) as HTMLScriptElement | null;
+    const existing = document.getElementById(SCRIPT_ID) as HTMLScriptElement | null;
     if (existing) {
       existing.addEventListener('load', () => resolve(), { once: true });
-      existing.addEventListener('error', () => reject(new Error('Không tải được Cloudflare Turnstile')), {
+      existing.addEventListener('error', () => reject(new Error('Không tải được Turnstile')), {
         once: true,
       });
       return;
     }
-
     const script = document.createElement('script');
-    script.id = TURNSTILE_SCRIPT_ID;
+    script.id = SCRIPT_ID;
     script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
     script.async = true;
     script.defer = true;
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Không tải được lớp bảo vệ Cloudflare Turnstile'));
+    script.onerror = () => reject(new Error('Không tải được Cloudflare Turnstile'));
     document.head.appendChild(script);
   });
 }
 
-export function TurnstileChallenge({ onToken, onError }: TurnstileChallengeProps) {
+export function TurnstileChallenge({
+  onToken,
+  onError,
+  compactLabel = 'Đang xác thực bảo vệ chống bot Cloudflare Turnstile...',
+}: TurnstileChallengeProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [loading, setLoading] = useState(true);
   const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ?? '';
@@ -68,7 +71,7 @@ export function TurnstileChallenge({ onToken, onError }: TurnstileChallengeProps
     let cancelled = false;
     let widgetId: string | null = null;
 
-    ensureTurnstileScript()
+    loadTurnstileScript()
       .then(() => {
         if (cancelled || !containerRef.current || !window.turnstile) return;
         setLoading(false);
@@ -80,21 +83,17 @@ export function TurnstileChallenge({ onToken, onError }: TurnstileChallengeProps
             if (!cancelled) onToken(token);
           },
           'error-callback': () => {
-            if (!cancelled) {
-              onError?.('Xác thực chống bot Cloudflare gặp lỗi. Vui lòng thử lại.');
-            }
+            if (!cancelled) onError?.('Xác thực Cloudflare gặp lỗi, vui lòng thử lại.');
           },
           'expired-callback': () => {
-            if (!cancelled) {
-              onError?.('Phiên xác thực đã hết hạn. Vui lòng bấm lại để mở số.');
-            }
+            if (!cancelled) onError?.('Phiên xác thực hết hạn, vui lòng thử lại.');
           },
         });
       })
       .catch((err) => {
         if (!cancelled) {
           setLoading(false);
-          onError?.(err instanceof Error ? err.message : 'Lỗi tải Cloudflare Turnstile.');
+          onError?.(err instanceof Error ? err.message : 'Lỗi xác thực bảo mật.');
         }
       });
 
@@ -104,7 +103,7 @@ export function TurnstileChallenge({ onToken, onError }: TurnstileChallengeProps
         try {
           window.turnstile.remove(widgetId);
         } catch {
-          // Ignore cleanup error
+          // Ignore
         }
       }
     };
@@ -116,11 +115,11 @@ export function TurnstileChallenge({ onToken, onError }: TurnstileChallengeProps
     <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
       <div className="mb-2 flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
         {loading ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-radar-safe" />
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-station-verified" />
         ) : (
-          <ShieldCheck className="h-3.5 w-3.5 text-radar-safe" />
+          <ShieldCheck className="h-3.5 w-3.5 text-station-verified" />
         )}
-        Đang xác thực bảo vệ chống cào số điện thoại (Cloudflare Turnstile)...
+        {compactLabel}
       </div>
       <div ref={containerRef} />
     </div>

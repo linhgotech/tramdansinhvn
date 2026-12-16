@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 
 /**
- * Zero-Trust Phone Cipher (AES-256-GCM)
- * Format: v1:<ivHex(24)>:<authTagHex(32)>:<cipherHex>
+ * Zero-Trust AES-256-GCM Phone Cipher
+ * Ciphertext format: v1:<ivHex(24)>:<authTagHex(32)>:<cipherHex>
  */
 export class PhoneCipher {
   private readonly key: Buffer;
@@ -25,7 +25,7 @@ export class PhoneCipher {
   decrypt(payload: string): string {
     const parts = payload.split(':');
     if (parts.length !== 4 || parts[0] !== 'v1') {
-      throw new Error('Unsupported encrypted phone payload format');
+      throw new Error('Unsupported encrypted phone format');
     }
     const [, ivHex, tagHex, dataHex] = parts;
     if (!ivHex || !tagHex || !dataHex) {
@@ -38,7 +38,6 @@ export class PhoneCipher {
       Buffer.from(ivHex, 'hex'),
     );
     decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
-
     const decrypted = Buffer.concat([
       decipher.update(Buffer.from(dataHex, 'hex')),
       decipher.final(),
@@ -61,12 +60,12 @@ export function generateSecureToken(bytes = 24): string {
   return crypto.randomBytes(bytes).toString('hex');
 }
 
-export function timingSafeEqualHex(aHex: string, bHex: string): boolean {
+export function timingSafeEqualStr(a: string, b: string): boolean {
   try {
-    const a = Buffer.from(aHex, 'utf8');
-    const b = Buffer.from(bHex, 'utf8');
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
   } catch {
     return false;
   }

@@ -1,70 +1,58 @@
-# 01. PROJECT CHARTER & 90-DAY DELIVERY ROADMAP
+# 01. PROJECT CHARTER, 90-DAY ROADMAP & FREE-TIER QUOTA GUARDRAILS (v2.0)
 **Vai trò:** Agent 1 — Project Manager (PM) / Scrum Master  
-**Dự án:** Trạm Dân Sinh (`tramdansinh.vn`)  
-**Tâm điểm Giai đoạn 1:** TP. Cần Thơ (Ninh Kiều, Bình Thủy, Cái Răng, Ô Môn, Thốt Nốt)  
-**Lộ trình nhân rộng:** 34 tỉnh/thành & 3.321 đơn vị hành chính cấp xã/phường toàn quốc
+**Sản phẩm:** Trạm Dân Sinh v2.0 — Voice-First & Hyper-Local Station Engine  
+**Tên miền vận hành hiện tại:** `https://tramdansinh.mapz.vn` *(sẵn sàng chuyển sang `https://tramdansinh.vn` qua biến `NEXT_PUBLIC_SITE_URL`)*  
+**Tâm điểm Giai đoạn 1:** TP. Cần Thơ (6 nhóm nhu cầu cấp thiết) → **Giai đoạn 2:** 34 tỉnh/thành & 3.321 xã/phường.
 
 ---
 
-## 1. Tuyên bố Sứ mệnh & Giá trị Cốt lõi
-**Trạm Dân Sinh** là nền tảng Radar Dân Sinh & Mạng Lưới Tiện Ích Cấp Phường/Xã theo tọa độ GPS. Hệ thống giải quyết trực diện các nỗi đau lặp đi lặp lại trong sinh hoạt đô thị Việt Nam:
-1. **Nỗi đau ngập lụt & hạ tầng tức thời:** Triều cường dâng cao tại TP. Cần Thơ (mực nước sông Hậu vượt báo động III > 2,0m) làm ngập sâu các trục đường huyết mạch (Cách Mạng Tháng 8, Mậu Thân, Trần Hưng Đạo, 30/4, Nguyễn Văn Cừ), gây chết máy xe hàng loạt nhưng người dân không biết trước điểm ngập đang rút hay đang dâng.
-2. **Nỗi đau gọi thợ khẩn cấp thiếu minh bạch:** Khi xe chết máy giữa nước ngập, mất điện cục bộ, kẹt khóa hay nghẹt cống lúc nửa đêm, người dân buộc phải gọi số dán cột điện hoặc tìm kiếm tràn lan trên mạng xã hội — dễ bị "chặt chém", không rõ khoảng cách thực và không có đánh giá xác thực.
-3. **Nỗi đau thiếu cổng thông tin cấp phường/xã chuẩn hóa:** Sau khi sắp xếp, sáp nhập đơn vị hành chính còn 34 tỉnh/thành và 3.321 xã/phường, nhu cầu tra cứu địa chỉ cũ – mới, lịch cắt điện/nước, giờ đỉnh triều và dịch vụ quanh nhà tăng vọt.
+## 1. Phạm vi Sản phẩm (Scope Definition — v2.0 Lean & High-Impact)
+
+### 1.1. In-Scope (MVP Production TP. Cần Thơ + Nền tảng 34 Tỉnh)
+1. **Giao diện Giọng nói 1 Chạm (`Voice-First PWA`):** Nhấn giữ Micro (Push-to-Talk) định dạng `audio/webm;codecs=opus` (~25–45KB/lần), tích hợp **Client-side VAD** chặn file im lặng/bot, xử lý 1-Shot bằng **Gemini Flash** (hiểu giọng Bắc–Trung–Nam, tiếng lóng Miền Tây), kèm ô nhập văn bản dự phòng & 6 chip khẩn cấp.
+2. **6 Nhóm Nhu cầu Lõi TP. Cần Thơ:**
+   - `(1) Cứu hộ & Sửa xe` (`vehicle_rescue`)
+   - `(2) Điện nước & Điện lạnh` (`electrical_ac`)
+   - `(3) Thợ khóa & Thông cống` (`lock_drain`)
+   - `(4) Nhà thuốc trực đêm & Y tế` (`night_pharmacy`)
+   - `(5) Giao gas, nước & Thiết yếu` (`gas_water_essentials`)
+   - `(6) Ăn uống & Dịch vụ mở khuya` (`late_night_food_services`)
+3. **Hiển thị 2 Tầng Minh bạch & Gắn Neo 2 Chế độ:**
+   - **Tầng 1 (`verified_anchor`):** Trạm Neo Xác Thực có huy hiệu xanh, khung giá, điểm tin cậy 0–100 và nút gạt **Trực chiến (`is_on_duty`)** thời gian thực.
+   - **Tầng 2 (`community_listed`):** Điểm tham khảo công khai có nhãn cảnh báo thỏa thuận giá & nút **"Tôi là chủ cơ sở này" (`Claim Station`)**.
+4. **Cổng Quản trị Admin Địa bàn & Root Admin (RBAC):**
+   - Hàng đợi nuôi nguồn (`source_candidates`) + Quick-Import AI (dán văn bản/link công khai)
+   - Bản đồ MapLibre kéo thả ghim Neo Trạm & cài đặt bán kính phục vụ
+   - **Bản đồ Nhu cầu Trống (`Demand Gap Radar`)** từ mọi truy vấn thiếu Trạm Tầng 1
+   - Quản trị phân quyền Admin theo tỉnh/phường & tinh chỉnh ngưỡng Trust Score
+5. **Thu thập Nguồn Công khai Hợp pháp ngoài Render:** Script OSM Overpass chạy trên GitHub Actions (0 MB RAM trên Render), đẩy vào `tramds_source_candidates` chờ Admin kiểm duyệt (tuân thủ Nghị định 13/2023/NĐ-CP).
+6. **Programmatic SEO 34 Tỉnh & 3.321 Xã/Phường:** Route `/dia-phuong/[province]/[ward]` và `/dich-vu/[category]/[province]/[ward]` chạy ISR Edge trên Vercel.
+
+### 1.2. Out-of-Scope (Loại bỏ triệt để để giữ hệ thống nhẹ, sạch, 0 đồng)
+- Không chạy trình duyệt ảo (Puppeteer/Playwright/Selenium) để cào dữ liệu bên trong `apps/api` trên Render.
+- Không lưu file ghi âm thô của người dân trên Database/Storage (chỉ lưu intent cấu trúc sau khi AI trích xuất).
+- Không dùng Google Maps API trả phí cho bản đồ nền; không giữ các module sự cố/IoT/thời tiết rời rạc của V1.0.
 
 ---
 
-## 2. Phân định Phạm vi (Scope Matrix)
+## 2. Kế hoạch 6 Sprint (90 Ngày) & Definition of Done (DoD)
 
-### 2.1. In-Scope (MVP Production — TP. Cần Thơ & Nền tảng 34 tỉnh)
-| Tầng tính năng | Hạng mục cụ thể | Tiêu chuẩn Production |
-| :--- | :--- | :--- |
-| **Radar Nhịp Sống (Free 100%)** | Bản đồ MapLibre GL JS (OSM/OpenFreeMap), phân cụm điểm ngập 3 mức độ, đào đường, kẹt xe, mất điện/nước | Tải dưới 2s trên 4G, 0 đồng phí Map API |
-| **Báo ngập 5 giây + Đồng thuận** | Tự bắt GPS, nén ảnh WebP <120KB tại trình duyệt, thuật toán Spatial-Temporal Decay Confidence Score | Chống spam đa thiết bị, tự hết hạn TTL |
-| **Sẵn sàng IoT Giai đoạn 2** | Bảng `tramds_iot_stations`, `tramds_iot_water_readings`, Webhook `POST /api/v1/iot/ingest` bảo vệ HMAC-SHA256 | Cắm cảm biến ESP32/MQTT là chạy ngay |
-| **Trạm Gọi Thợ & Cứu hộ 3km** | 8 nhóm dịch vụ thiết yếu, tính khoảng cách PostGIS `ST_DWithin`, khung giá minh bạch, `reveal-phone` chống scrape + Turnstile | Chỉ người đã gọi mới được đánh giá (`Verified Call-to-Review`) |
-| **Sổ Tay Phường Số & Programmatic SEO** | Route `/dia-phuong/[province]/[ward]` & `/tho-uy-tin/[service]/[province]/[ward]`, tra cứu địa chỉ cũ–mới, lịch điện/nước/triều cường, JSON-LD + Sitemap phân mảnh | Next.js ISR trên Vercel Edge, không phụ thuộc Render cold-start |
-| **PWA & Trợ lý AI 24/7** | Manifest + Service Worker cache danh bạ cứu hộ offline; Chat Widget hỗ trợ tìm thợ & đăng ký đối tác | Hoạt động ổn định khi sóng yếu mùa mưa bão |
-| **Hạ tầng 0 đồng & DevOps** | GitHub Actions CI/CD, Keep-Alive Cron, TTL Auto-Purge Cron dọn ảnh >7 ngày, 100% bảng tiền tố `tramds_` có RLS | Tự động hóa, Zero-Trust, không lộ secret |
-
-### 2.2. Out-of-Scope (Không đưa vào MVP để bảo vệ tốc độ & ngân sách 0 đồng)
-- Ví điện tử tích hợp thanh toán trực tuyến trong ứng dụng / trung gian giữ tiền (Escrow) — Giai đoạn 1 cư dân thanh toán trực tiếp cho thợ theo khung giá niêm yết; gói Thợ Xác Thực thu phí qua VietQR/chuyển khoản tự động đối soát.
-- Ứng dụng Native iOS/Android trên App Store/CH Play — Thay bằng **PWA cài đặt 1 chạm** để tiết kiệm chi phí duy trì tài khoản developer và thời gian duyệt app.
-- Bản đồ dẫn đường Turn-by-Turn bằng giọng nói — Tích hợp deep-link mở hướng dẫn đường hoặc tránh điểm ngập trực quan trên bản đồ.
-- Chạy mô hình LLM tự host tốn GPU — Sử dụng RAG Knowledge Base có cấu trúc + kịch bản hội thoại Hybrid tối ưu chi phí.
-- Mạng xã hội tự do / bình luận không kiểm soát — Giới hạn vào xác nhận đồng thuận điểm sự cố và đánh giá sau cuộc gọi có xác thực.
-
----
-
-## 3. Kế hoạch Triển khai 6 Sprint (90 Ngày)
-
-| Sprint | Thời gian | Trọng tâm & Sản phẩm bàn giao (Deliverables) | Mục tiêu KPI (Exit Criteria) |
+| Sprint | Thời gian | Mục tiêu & Deliverable | Definition of Done (DoD) |
 | :--- | :--- | :--- | :--- |
-| **Sprint 1: Khởi dựng Nền tảng & DB** | Ngày 1–14 | Monorepo `packages/shared`, PostGIS schema (`tramds_*`), RLS, RPC, Seed TP. Cần Thơ, Fastify API cốt lõi, CI/CD trên GitHub/Render | `tsc --noEmit` 0 lỗi, 100% bảng bật RLS, API `/health` ổn định |
-| **Sprint 2: Radar Bản đồ & Báo ngập 5s** | Ngày 15–28 | MapLibre GL JS clustering, nén WebP <120KB trên Canvas, thuật toán Time-Decay, PWA offline cache, trang Sổ tay Phường Cần Thơ | Thời gian báo ngập thực tế < 5 giây, ảnh upload < 120KB |
-| **Sprint 3: Trạm Thợ 3km & Onboarding Cần Thơ** | Ngày 29–42 | Luồng `reveal-phone` + Turnstile, Verified Call-to-Review, khảo sát & xác thực 50 tổ thợ đầu tiên (Ninh Kiều, Bình Thủy, Cái Răng) | >= 50 hồ sơ thợ xác thực phủ đủ 8 nhóm dịch vụ tại Cần Thơ |
-| **Sprint 4: Kích nổ Kỳ Triều Cường #1** | Ngày 43–56 | Phát động chiến dịch cộng đồng Cần Thơ trước kỳ triều cường đầu tiên, kiểm tải k6 500 VU, tinh chỉnh độ chính xác cảnh báo & Keep-Alive | >= 3.000 người dùng hoạt động/tuần, >= 150 báo ngập xác thực, >= 200 lượt gọi cứu hộ |
-| **Sprint 5: Doanh thu Gói Thợ & Kỳ Triều Cường #2** | Ngày 57–70 | Mở bán Gói Thợ Xác Thực (199k–499k/tháng) & Quảng cáo Siêu định vị 2km; lắp thử nghiệm 2–3 trạm cảm biến IoT ESP32 đầu tiên gửi vào `/api/v1/iot/ingest` | >= 25 thợ trả phí (~6–10 triệu VNĐ MRR), p95 read latency < 500ms |
-| **Sprint 6: Programmatic SEO & Nhân rộng 33 Tỉnh** | Ngày 71–90 | Nạp đầy đủ bộ dữ liệu 34 tỉnh/thành & 3.321 xã/phường (`legacy_names`), mở cổng tuyển "Trạm trưởng Địa bàn" chia sẻ doanh thu 30–40% | Index Google >= 1.500 trang xã/phường, tuyển >= 15 Trạm trưởng tỉnh/huyện trọng điểm |
+| **Sprint 1: Core PostGIS & Voice API** | Ngày 1–14 | Schema 10 bảng `tramds_*`, RLS RBAC, RPC `match_nearby_stations` & `recalculate_station_trust_score`, Fastify API + Gemini Flash 1-Shot + Turnstile + AES-256-GCM | `tsc --noEmit` 0 lỗi, 100% bảng có RLS, 0 Puppeteer trong `apps/api`, unit/API tests 100% pass |
+| **Sprint 2: Voice-First PWA & 2-Tier Matching** | Ngày 15–28 | Nút Push-to-Talk + VAD Web Audio API, Progressive Slot-Filling Card, MapLibre kết quả 2 tầng, `reveal-phone` & Verified Call-to-Review | Ghi âm 6s < 45KB WebM/Opus, VAD chặn file rỗng, p95 phản hồi đọc biên < 500ms |
+| **Sprint 3: Admin Portal, Partner Toggle & OSM Sync** | Ngày 29–42 | 4 tab Admin/Root Admin (Quick-Import AI, Map Pin Anchor, Demand Gap Radar, RBAC), Partner On-Duty Toggle + Webhook Zalo/Telegram, GitHub Actions OSM Ingestion | Admin duyệt & ghim Neo xong Trạm hiển thị ngay trên bản đồ người dùng trong < 5 giây |
+| **Sprint 4: Nuôi 150 Trạm Neo Cần Thơ** | Ngày 43–56 | Chạy OSM ingestion tại Ninh Kiều/Bình Thủy/Cái Răng, Admin kiểm duyệt & liên kết 50 Trạm Tầng 1 + 100 Điểm Tầng 2 phủ đủ 6 nhóm | >= 150 Trạm hoạt động tại Cần Thơ, >= 70% truy vấn tìm thấy Tầng 1 trong 3km |
+| **Sprint 5: Claim Station Funnel & Doanh thu** | Ngày 57–70 | Kích hoạt chiến dịch đêm & mưa Cần Thơ, tối ưu luồng Claim Station từ cuộc gọi thật Tầng 2, mở gói Trạm Neo Xác Thực (199k–499k/tháng) | >= 300 cuộc gọi xác thực/tuần, >= 20 Trạm Tầng 1 trả phí ưu tiên, tỷ lệ đánh giá hậu cuộc gọi >= 25% |
+| **Sprint 6: Programmatic SEO & Nhân rộng 33 Tỉnh** | Ngày 71–90 | Nạp danh mục 34 tỉnh & 3.321 xã/phường, cấp tài khoản `local_admin` theo tỉnh/phường với cơ chế Revenue Share, mở rộng OSM sync | >= 2.000 trang `/dia-phuong` & `/dich-vu` index Google, >= 10 Admin Địa bàn vận hành độc lập |
 
 ---
 
-## 4. Ma trận Kiểm soát Hạn mức Free Tier & Ngưỡng Cảnh báo Nâng cấp (Trigger Points)
+## 3. Bảng Kiểm soát Hạn mức Free Tier (Quota Guardrails & Auto-Throttle)
 
-Hệ thống được thiết kế để vận hành **0 VNĐ/tháng** trong suốt giai đoạn xác thực sản phẩm tại Cần Thơ và chỉ nâng cấp hạ tầng khi **doanh thu đã vượt chi phí hạ tầng ít nhất 3 lần**.
-
-| Hạ tầng | Giới hạn Free Tier | Biện pháp kỹ thuật bảo vệ (Zero-Cost Resilience) | Ngưỡng Cảnh báo Vàng (70%) | Ngưỡng Nâng cấp Bắt buộc (Trigger Point) | Phương án & Chi phí nâng cấp |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Supabase Database** | 500 MB dung lượng PostgreSQL, pause sau 7 ngày không hoạt động | Tất cả bảng gọn nhẹ có tiền tố `tramds_`; chỉ lưu metadata & tọa độ; Keep-Alive Cron ping hàng ngày; dọn `tramds_call_sessions` & `tramds_iot_water_readings` cũ > 90 ngày | DB đạt **350 MB** | DB đạt **420 MB** hoặc cần > 60 kết nối đồng thời kéo dài (khi MRR >= 10 triệu VNĐ) | Supabase Pro (\$25/tháng — 8GB DB, 100GB Storage, không pause) |
-| **Supabase Storage** | 1 GB tổng dung lượng, 2 GB egress/tháng | Nén ảnh **WebP < 120KB** tại Client (Canvas API) => 1GB chứa được ~8.500 ảnh; Cron 03:00 sáng hàng ngày xóa tự động ảnh sự cố quá **7 ngày** (`TTL Auto-Purge`) | Storage đạt **700 MB** hoặc Egress **1,4 GB/tháng** | Storage đạt **850 MB** dù đã chạy TTL 7 ngày (tương đương >7.000 ảnh mới/tuần) | Chuyển lưu trữ ảnh sang Cloudflare R2 (10GB Free, 0 đồng Egress) trước khi lên Supabase Pro |
-| **Render Free Web Service** | 750 giờ/tháng, RAM 512MB, ngủ đông sau 15 phút không request | Tách 90% lưu lượng Đọc sang Vercel ISR + Supabase PostGIS RPC; GitHub Actions ping `/api/v1/health` mỗi 14 phút khung 05:00–23:00 UTC+7 (~558h/tháng < 750h); Fastify nhẹ RAM (~60–110MB) | RAM chạm **380 MB** hoặc giờ chạy vượt **650h/tháng** | Lưu lượng ghi > 50 req/giây liên tục vào giờ cao điểm triều cường hoặc cần WebSocket/IoT 24/7 không cold-start | Render Starter (\$7/tháng — Always-on, không sleep) |
-| **Vercel Free (Hobby)** | 100 GB Fast Data Transfer, 100k Function Invocations, Edge Cache | Tối ưu ISR (`revalidate = 300–86400s`), Cache-Control `s-maxage`, nén ảnh WebP, không nạp bundle Map lớn ở các trang SEO tĩnh | Bandwidth đạt **70 GB/tháng** | Bandwidth đạt **85 GB/tháng** hoặc traffic SEO vượt 200k lượt xem/tháng (đủ điều kiện thương mại) | Đặt Cloudflare CDN trước domain + nâng cấp Vercel Pro (\$20/tháng) khi mở rộng 34 tỉnh |
-| **MapLibre + OpenFreeMap** | Miễn phí hoàn toàn (OpenStreetMap vector tiles) | Cache tile qua Service Worker + giới hạn maxZoom 18 | Tile latency > 1.5s | > 100.000 DAU bản đồ | Self-host PMTiles tĩnh trên Cloudflare R2 (< \$2/tháng) |
-
----
-
-## 5. Quản trị Rủi ro Cốt lõi (Risk Register)
-1. **Rủi ro dữ liệu rác / Báo ngập giả phá hoại:** Khắc phục bằng thuật toán **Spatial-Temporal Decay** (báo đơn lẻ khởi tạo điểm thấp hơn báo có nhiều GPS độc lập gần đó), Rate Limit theo IP + Device Hash, xác thực khoảng cách GPS khi bỏ phiếu xác nhận.
-2. **Rủi ro lộ SĐT thợ bị đối thủ cào dữ liệu (Scraping):** Khắc phục tuyệt đối bằng kiến trúc cột `phone_encrypted` mã hóa AES-256-GCM, khóa quyền SELECT mức cột ở PostgreSQL, bắt buộc qua `POST /api/v1/providers/:id/reveal-phone` có Cloudflare Turnstile + Rate Limit.
-3. **Rủi ro xung đột bảng với dự án cũ trên cùng Supabase:** Khắc phục tuyệt đối bằng quy ước bắt buộc toàn bộ bảng mang tiền tố `tramds_`, index `idx_tramds_*`, bucket `tramds-incidents`.
-4. **Rủi ro nghẽn Render Free khi triều cường Cần Thơ bùng phát:** Luồng bản đồ & SEO đọc trực tiếp qua Vercel ISR + Supabase PostGIS (không đụng Render); chỉ hành động Ghi/Gọi thợ đi qua Render kèm Keep-Alive chủ động.
+| Hạ tầng | Giới hạn Free Tier | Biện pháp Bảo vệ (Guardrails) | Cơ chế Tự cắt tải (Auto-Throttle) | Ngưỡng Nâng cấp (Trigger Point) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Render Free Web Service** | 512 MB RAM, 750 giờ/tháng, ngủ đông sau 15 phút idle | Không chứa Puppeteer/Chromium; `bodyLimit` 600KB; tách 100% luồng SEO & đọc tĩnh sang Vercel ISR; GitHub Cron ping `/health` khung 06:00–23:30 UTC+7 (~530h/tháng) | Rate limit 60 req/phút theo IP+DeviceHash; Reject audio > 500KB trước khi đọc vào RAM | RAM trung bình > 360MB hoặc MRR >= 8 triệu VNĐ → Render Starter (\$7/tháng) |
+| **Supabase Free** | 500 MB Database, 1 GB Storage, 50k MAU | KHÔNG lưu file ghi âm thô; `cron/reputation-sweep` lúc 02:30 sáng tự dọn `tramds_voice_requests` & `tramds_call_sessions` cũ > 90 ngày; dùng Supavisor Pooler cổng `6543` | Giới hạn log lưu tối đa 100.000 dòng voice_requests gần nhất | DB chạm 380 MB hoặc kết nối đồng thời kéo dài → Supabase Pro (\$25/tháng) |
+| **Vercel Hobby Free** | 100 GB Fast Data Transfer, 100k Invocations | Next.js ISR (`revalidate = 900–1800s`), `Cache-Control: s-maxage`, không tải bundle MapLibre trên các trang SEO tĩnh | Tăng `revalidate` lên `3600s` nếu traffic bot tăng đột biến | Bandwidth > 75 GB/tháng → Cloudflare CDN + Vercel Pro (\$20/tháng) |
+| **Gemini Flash Free Tier** | Giới hạn RPM/RPD theo chính sách Google AI Studio | Client-side **VAD** chặn 100% audio im lặng; 6 chip bấm nhanh bỏ qua bước gọi LLM (khớp trực tiếp PostGIS); chuẩn hóa text đơn giản bằng bộ phân loại cục bộ trước khi gọi Gemini | Nếu Gemini trả HTTP `429` hoặc vượt quota ngày → tự động chuyển mượt sang **Vietnamese Regional NLP Fallback Engine** để hệ thống KHÔNG BAO GIỜ gián đoạn | Voice requests > 1.200 lượt/ngày → bật Pay-as-you-go Gemini Flash (~0.0002 USD/request) |

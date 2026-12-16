@@ -1,6 +1,6 @@
 {
   "name": "@tram-dan-sinh/api",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "main": "./dist/server.js",
@@ -10,8 +10,7 @@
     "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && node --test dist/infrastructure/crypto/crypto.test.js dist/interfaces/http/app.test.js",
-    "encrypt-phone": "tsx src/scripts/encrypt-phone.ts"
+    "test": "npm run build && node --test dist/infrastructure/crypto/crypto.test.js dist/interfaces/http/app.test.js"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.2",

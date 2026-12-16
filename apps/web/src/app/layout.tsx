@@ -1,18 +1,19 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import { ServiceWorkerRegistrar } from '@/components/ServiceWorkerRegistrar';
+import { getSiteUrl } from '@/lib/seo-jsonld';
 import './globals.css';
 
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://tramdansinh.vn';
+const SITE_URL = getSiteUrl();
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: 'Trạm Dân Sinh — Radar Điểm Ngập Cần Thơ, Lịch Điện Nước & Gọi Thợ 3km',
+    default: 'Trạm Dân Sinh v2.0 — Trợ lý Giọng nói & Mạng lưới Trạm Neo 3km Cần Thơ',
     template: '%s | Trạm Dân Sinh',
   },
   description:
-    'Nền tảng Radar Dân Sinh & Mạng Lưới Tiện Ích cấp phường/xã theo tọa độ GPS: xem điểm ngập triều cường TP. Cần Thơ, báo ngập 5 giây, gọi thợ uy tín 3km giá minh bạch và tra cứu 3.321 xã/phường toàn quốc.',
+    'Nền tảng Trợ lý Giọng nói Dân sinh & Mạng lưới Trạm Neo 2 tầng theo tọa độ GPS: bấm giữ Micro tìm cứu hộ xe, điện nước, thợ khóa, nhà thuốc trực đêm gần nhất tại TP. Cần Thơ & 34 tỉnh/thành.',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,

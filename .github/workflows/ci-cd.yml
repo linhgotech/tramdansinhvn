@@ -1,4 +1,4 @@
-name: CI — Typecheck, Security Guard, Unit Tests & Build
+name: CI — V2.0 Typecheck, Security/RAM Guards, Tests & Build
 
 on:
   push:
@@ -7,33 +7,37 @@ on:
     branches: [main, master]
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-v2-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  verify-monorepo:
-    name: Security Guard, Typecheck, Tests & Build
+  verify-v2-monorepo:
+    name: Zero-Trust, Render RAM Guard, Typecheck, Tests & Build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
-      - name: Zero-Trust Static Security Checks
+      - name: Zero-Trust, Decree 13 & Render 512MB RAM Static Guards
         run: |
-          echo "1. Ensuring SUPABASE_SERVICE_ROLE_KEY is never referenced in Frontend (apps/web/src)..."
-          if grep -rn "SUPABASE_SERVICE_ROLE_KEY" apps/web/src; then
-            echo "ERROR: SUPABASE_SERVICE_ROLE_KEY leaked into Frontend!"
+          echo "1. Ensuring ZERO Puppeteer/Playwright/Selenium in apps/api..."
+          if grep -Ei "puppeteer|playwright|selenium" apps/api/package.json; then
+            echo "ERROR: Heavy browser automation detected in apps/api!"
             exit 1
           fi
 
-          echo "2. Ensuring 100% of CREATE TABLE statements use the tramds_ prefix..."
+          echo "2. Ensuring ZERO server secrets leaked into Frontend (apps/web/src)..."
+          if grep -rnE "SUPABASE_SERVICE_ROLE_KEY|GEMINI_API_KEY|PHONE_ENCRYPTION_KEY" apps/web/src; then
+            echo "ERROR: Server secret referenced in Frontend!"
+            exit 1
+          fi
+
+          echo "3. Ensuring 100% of CREATE TABLE statements use tramds_ prefix..."
           BAD_TABLES=$(grep -Ei "CREATE TABLE (IF NOT EXISTS )?public\." supabase/migrations/*.sql | grep -Ev "public\.tramds_" || true)
           if [ -n "$BAD_TABLES" ]; then
             echo "ERROR: Found table without tramds_ prefix:"
@@ -41,16 +45,16 @@ jobs:
             exit 1
           fi
 
-          echo "3. Ensuring zero paid Google Maps SDK imports..."
-          if grep -rn "maps\.googleapis\.com\|@react-google-maps" apps/web/src; then
+          echo "4. Ensuring ZERO paid Google Maps SDK imports..."
+          if grep -rnE "maps\.googleapis\.com|@react-google-maps" apps/web/src; then
             echo "ERROR: Paid Google Maps API detected!"
             exit 1
           fi
 
-          echo "All static Zero-Trust & Free-Tier guards passed!"
+          echo "All V2.0 static security & Free-Tier guards PASSED!"
 
-      - name: Install workspace dependencies
-        run: npm ci
+      - name: Install dependencies
+        run: npm ci --include=dev
 
       - name: Build @tram-dan-sinh/shared
         run: npm run build:shared
@@ -66,6 +70,6 @@ jobs:
 
       - name: Build Frontend Next.js PWA (apps/web)
         env:
-          NEXT_PUBLIC_SITE_URL: https://tramdansinh.vn
+          NEXT_PUBLIC_SITE_URL: https://tramdansinh.mapz.vn
           NEXT_PUBLIC_API_URL: https://tram-dan-sinh-api.onrender.com
         run: npm run build:web
