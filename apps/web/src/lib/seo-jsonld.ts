@@ -7,7 +7,18 @@ import {
 import type { WardWithProvince } from './fallback-data';
 
 export function getSiteUrl(): string {
-  return (process.env.NEXT_PUBLIC_SITE_URL ?? DEFAULT_SITE_URL).replace(/\/$/, '');
+  const raw = (process.env.NEXT_PUBLIC_SITE_URL ?? DEFAULT_SITE_URL)
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+  if (!raw) return DEFAULT_SITE_URL;
+  const candidate =
+    raw.startsWith('http://') || raw.startsWith('https://') ? raw : `https://${raw}`;
+  try {
+    return new URL(candidate).origin;
+  } catch {
+    return DEFAULT_SITE_URL;
+  }
 }
 
 /**

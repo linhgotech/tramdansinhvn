@@ -9,9 +9,13 @@ const EnvSchema = z.object({
   CORS_ALLOWED_ORIGINS: z
     .string()
     .default(
-      'https://tramdansinh.mapz.vn,https://tramdansinh.vn,https://www.tramdansinh.vn,https://tramdansinhvn.vercel.app,https://tramdansinhvn-*.vercel.app,http://localhost:3000',
+      'https://tramdansinh.mapz.vn,https://tramdansinh.vn,https://www.tramdansinh.vn,https://tramdansinh.vercel.app,https://tramdansinh-*.vercel.app,https://tramdansinhvn.vercel.app,https://tramdansinhvn-*.vercel.app,http://localhost:3000',
     ),
-  SUPABASE_URL: z.string().url().optional().or(z.literal('')),
+  SUPABASE_URL: z
+    .string()
+    .transform((v) => v.trim().replace(/^['"]+|['"]+$/g, '').trim())
+    .pipe(z.string().url().optional().or(z.literal('')))
+    .optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional().default(''),
   DATABASE_URL: z.string().optional().default(''),
   DEMO_MODE: z

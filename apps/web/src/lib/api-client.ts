@@ -18,7 +18,18 @@ import type {
 import { getOrCreateDeviceHash } from './device';
 import { FALLBACK_STATIONS } from './fallback-data';
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
+function resolveApiBase(): string {
+  const raw = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+  if (!raw) return 'http://localhost:4000';
+  const candidate =
+    raw.startsWith('http://') || raw.startsWith('https://') ? raw : `https://${raw}`;
+  return candidate.replace(/\/$/, '');
+}
+
+const API_BASE = resolveApiBase();
 
 async function requestApi<T>(
   path: string,
