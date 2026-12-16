@@ -1,0 +1,39 @@
+{
+  "name": "Trạm Dân Sinh — Radar Ngập & Gọi Thợ 3km",
+  "short_name": "Trạm Dân Sinh",
+  "description": "Bản đồ Radar điểm ngập triều cường Cần Thơ, lịch cắt điện/nước, sổ tay 3.321 phường/xã và gọi thợ uy tín 3km.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0B1120",
+  "theme_color": "#0F766E",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Báo ngập 5 giây",
+      "short_name": "Báo ngập",
+      "url": "/?action=report",
+      "description": "Báo nhanh điểm ngập kèm ảnh thực địa <120KB"
+    },
+    {
+      "name": "Gọi thợ cứu hộ 3km",
+      "short_name": "Gọi thợ 3km",
+      "url": "/?tab=providers",
+      "description": "Tìm đội cứu hộ xe ngập và thợ uy tín gần nhất"
+    },
+    {
+      "name": "Sổ tay Phường Cần Thơ",
+      "short_name": "Phường số",
+      "url": "/dia-phuong/can-tho/phuong-ninh-kieu",
+      "description": "Xem lịch triều cường, điện nước và quy đổi địa chỉ mới"
+    }
+  ]
+}

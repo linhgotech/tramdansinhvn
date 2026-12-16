@@ -1,0 +1,29 @@
+{
+  "name": "tram-dan-sinh",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Trạm Dân Sinh (tramdansinh.vn) - Nền tảng Radar Dân Sinh & Mạng Lưới Tiện Ích Cấp Phường/Xã theo tọa độ GPS",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev --workspace=@tram-dan-sinh/api",
+    "dev:web": "npm run dev --workspace=@tram-dan-sinh/web",
+    "build:shared": "npm run build --workspace=@tram-dan-sinh/shared",
+    "build:api": "npm run build --workspace=@tram-dan-sinh/api",
+    "build:web": "npm run build --workspace=@tram-dan-sinh/web",
+    "build": "npm run build:shared && npm run build:api && npm run build:web",
+    "typecheck:shared": "npm run typecheck --workspace=@tram-dan-sinh/shared",
+    "typecheck:api": "npm run typecheck --workspace=@tram-dan-sinh/api",
+    "typecheck:web": "npm run typecheck --workspace=@tram-dan-sinh/web",
+    "typecheck": "npm run typecheck:shared && npm run typecheck:api && npm run typecheck:web",
+    "lint": "npm run lint --workspace=@tram-dan-sinh/api && npm run lint --workspace=@tram-dan-sinh/web",
+    "test:unit": "npm run test --workspace=@tram-dan-sinh/shared && npm run test --workspace=@tram-dan-sinh/api",
+    "test:e2e": "npx playwright test --config=tests/playwright.config.ts"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}

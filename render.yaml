@@ -1,0 +1,42 @@
+# ============================================================================
+# Render Blueprint — Trạm Dân Sinh Backend API (Free Web Service)
+# Deploy 1-click: https://dashboard.render.com/blueprints
+# ============================================================================
+services:
+  - type: web
+    name: tram-dan-sinh-api
+    runtime: node
+    plan: free
+    region: singapore
+    autoDeploy: true
+    healthCheckPath: /api/v1/health
+    buildCommand: npm ci && npm run build:shared && npm run build:api
+    startCommand: npm run start --workspace=@tram-dan-sinh/api
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: HOST
+        value: 0.0.0.0
+      - key: LOG_LEVEL
+        value: info
+      - key: DEMO_MODE
+        value: "false"
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://tramdansinh.vn,https://www.tramdansinh.vn
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: PHONE_ENCRYPTION_KEY
+        generateValue: false
+        sync: false
+      - key: TURNSTILE_SECRET_KEY
+        sync: false
+      - key: CRON_SECRET
+        generateValue: true
+      - key: IOT_HMAC_SECRET_DEFAULT
+        generateValue: true
