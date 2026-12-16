@@ -40,11 +40,14 @@ export function StationsMap({
   const [fallback, setFallback] = useState(false);
 
   const stationsRef = useRef(stations);
-  stationsRef.current = stations;
   const onPickRef = useRef(onPickCoords);
-  onPickRef.current = onPickCoords;
   const onSelectRef = useRef(onSelectStation);
-  onSelectRef.current = onSelectStation;
+
+  useEffect(() => {
+    stationsRef.current = stations;
+    onPickRef.current = onPickCoords;
+    onSelectRef.current = onSelectStation;
+  }, [stations, onPickCoords, onSelectStation]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -59,7 +62,7 @@ export function StationsMap({
         attributionControl: { compact: true },
       });
     } catch {
-      setFallback(true);
+      queueMicrotask(() => setFallback(true));
       return;
     }
 

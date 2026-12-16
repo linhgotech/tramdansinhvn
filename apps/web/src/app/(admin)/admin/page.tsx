@@ -106,7 +106,6 @@ export default function AdminPortalPage() {
   };
 
   const refreshAll = useCallback(async () => {
-    setErrorMsg(null);
     try {
       const [src, st, gaps, tel] = await Promise.all([
         adminFetchSources(adminToken, statusFilter),
@@ -114,6 +113,7 @@ export default function AdminPortalPage() {
         adminFetchDemandGaps(adminToken),
         adminFetchTelemetry(adminToken),
       ]);
+      setErrorMsg(null);
       setCandidates(src);
       setStations(st);
       setDemandGaps(gaps);
@@ -131,7 +131,15 @@ export default function AdminPortalPage() {
   }, [adminToken, statusFilter]);
 
   useEffect(() => {
-    void refreshAll();
+    let active = true;
+    const run = async () => {
+      if (!active) return;
+      await refreshAll();
+    };
+    void run();
+    return () => {
+      active = false;
+    };
   }, [refreshAll]);
 
   const handleQuickImport = async (e: FormEvent) => {

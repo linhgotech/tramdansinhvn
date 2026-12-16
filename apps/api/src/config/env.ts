@@ -14,7 +14,7 @@ const EnvSchema = z.object({
   SUPABASE_URL: z
     .string()
     .transform((v) => v.trim().replace(/^['"]+|['"]+$/g, '').trim())
-    .pipe(z.string().url().optional().or(z.literal('')))
+    .pipe(z.string().url().or(z.literal('')))
     .optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional().default(''),
   DATABASE_URL: z.string().optional().default(''),

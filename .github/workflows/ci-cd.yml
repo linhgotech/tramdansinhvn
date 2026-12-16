@@ -62,6 +62,9 @@ jobs:
       - name: TypeScript typecheck (shared + api + web)
         run: npm run typecheck
 
+      - name: ESLint 10 & API lint check
+        run: npm run lint
+
       - name: Run unit & API integration tests
         run: npm run test:unit
 

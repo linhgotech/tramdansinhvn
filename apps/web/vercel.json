@@ -1,8 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "installCommand": "cd ../.. && npm ci --include=dev",
-  "buildCommand": "cd ../.. && npm run build:shared && npm run build:web",
+  "installCommand": "unset npm_config_cache_dir NPM_CONFIG_CACHE_DIR && cd ../.. && npm ci --include=dev --workspace=@tram-dan-sinh/shared --workspace=@tram-dan-sinh/web",
+  "buildCommand": "unset npm_config_cache_dir NPM_CONFIG_CACHE_DIR && cd ../.. && npm run build:shared && npm run build:web",
   "headers": [
     {
       "source": "/(.*)",

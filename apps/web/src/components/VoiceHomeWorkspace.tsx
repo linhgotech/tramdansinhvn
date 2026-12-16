@@ -31,6 +31,12 @@ interface VoiceHomeWorkspaceProps {
   initialStations: StationPublicRecord[];
 }
 
+function getDefaultTurnstileToken(): string {
+  return process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim()
+    ? ''
+    : `dev-turnstile-${Date.now()}`;
+}
+
 export function VoiceHomeWorkspace({ initialStations }: VoiceHomeWorkspaceProps) {
   const [coords, setCoords] = useState<{ lat: number; lng: number }>({
     lat: CAN_THO_CENTER.lat,
@@ -81,9 +87,7 @@ export function VoiceHomeWorkspace({ initialStations }: VoiceHomeWorkspaceProps)
     setLoading(true);
     setErrorMsg(null);
     try {
-      const turnstileToken = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim()
-        ? ''
-        : `dev-turnstile-${Date.now()}`;
+      const turnstileToken = getDefaultTurnstileToken();
 
       const res = await postVoiceResolve({
         inputMode: params.inputMode,
