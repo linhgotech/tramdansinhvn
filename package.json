@@ -17,7 +17,7 @@
     "typecheck:shared": "npm run typecheck --workspace=@tram-dan-sinh/shared",
     "typecheck:api": "npm run typecheck --workspace=@tram-dan-sinh/api",
     "typecheck:web": "npm run typecheck --workspace=@tram-dan-sinh/web",
-    "typecheck": "npm run typecheck:shared && npm run typecheck:api && npm run typecheck:web",
+    "typecheck": "npm run build:shared && npm run typecheck:shared && npm run typecheck:api && npm run typecheck:web",
     "lint": "npm run lint --workspace=@tram-dan-sinh/api && npm run lint --workspace=@tram-dan-sinh/web",
     "test:unit": "npm run test --workspace=@tram-dan-sinh/shared && npm run test --workspace=@tram-dan-sinh/api",
     "test:e2e": "npx playwright test --config=tests/playwright.config.ts"

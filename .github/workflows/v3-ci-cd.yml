@@ -41,6 +41,9 @@ jobs:
             exit 1
           fi
 
+      - name: Build @tram-dan-sinh/shared Types & Package
+        run: npm run build:shared
+
       - name: Typecheck Monorepo
         run: npm run typecheck
 
