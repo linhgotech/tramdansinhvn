@@ -1,12 +1,6 @@
 'use client';
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useState,
-  type ReactNode,
-} from 'react';
+import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 
 type ToastTone = 'success' | 'error' | 'info';
@@ -22,10 +16,7 @@ interface ToastContextValue {
   pushToast: (input: { tone?: ToastTone; title: string; description?: string }) => void;
 }
 
-const ToastContext = createContext<ToastContextValue>({
-  pushToast: () => undefined,
-});
-
+const ToastContext = createContext<ToastContextValue>({ pushToast: () => undefined });
 let nextToastSeq = 1;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -58,15 +49,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           {items.map((item) => (
             <div
               key={item.id}
-              className="glass-panel pointer-events-auto flex items-start gap-2.5 rounded-[22px] p-3.5 text-xs"
+              className="bento-shell pointer-events-auto flex items-start gap-2.5 rounded-[20px] bg-white/95 p-3.5 text-xs"
             >
               <div
-                className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
+                className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl ${
                   item.tone === 'success'
-                    ? 'icon-orb-aqua text-teal-700'
+                    ? 'bg-emerald-50 text-emerald-600'
                     : item.tone === 'error'
-                      ? 'bg-rose-100 text-rose-600'
-                      : 'icon-orb-violet text-luminous-violet'
+                      ? 'bg-rose-50 text-rose-600'
+                      : 'bg-blue-50 text-fintech-cobalt'
                 }`}
               >
                 {item.tone === 'success' ? (
@@ -78,16 +69,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="font-extrabold text-slate-950">{item.title}</p>
+                <p className="font-bold text-slate-950">{item.title}</p>
                 {item.description && (
-                  <p className="mt-0.5 font-medium text-slate-600">{item.description}</p>
+                  <p className="mt-0.5 font-medium text-slate-500">{item.description}</p>
                 )}
               </div>
               <button
                 type="button"
                 onClick={() => dismiss(item.id)}
                 aria-label="Đóng thông báo"
-                className="glass-circle-btn flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
+                className="bento-circle-btn flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
               >
                 <X className="h-3 w-3" />
               </button>

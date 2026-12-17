@@ -13,6 +13,7 @@ export const CAN_THO_CENTER = {
   lat: 10.034185,
   lng: 105.787582,
   defaultZoom: 13.5,
+  provinceCode: 'CT',
   provinceSlug: 'can-tho',
   label: 'Trung tâm TP. Cần Thơ (Ninh Kiều)',
 } as const;
@@ -61,10 +62,10 @@ export const VIETNAM_34_PROVINCES: readonly ProvinceSeedMeta[] = [
   { code: 'LCH', slug: 'lai-chau', name: 'Lai Châu', region: 'North', centerLat: 22.3964, centerLng: 103.4582, wardCount: 38, isPhase1Launch: false },
 ] as const;
 
-export const TOTAL_NATIONAL_WARDS = VIETNAM_34_PROVINCES.reduce(
-  (sum, item) => sum + item.wardCount,
-  0,
+export const PROVINCE_BY_SLUG: Record<string, ProvinceSeedMeta> = Object.fromEntries(
+  VIETNAM_34_PROVINCES.map((p) => [p.slug, p]),
 );
 
-export const PROVINCE_BY_SLUG: Record<string, ProvinceSeedMeta> =
-  Object.fromEntries(VIETNAM_34_PROVINCES.map((p) => [p.slug, p]));
+export const PROVINCE_BY_CODE: Record<string, ProvinceSeedMeta> = Object.fromEntries(
+  VIETNAM_34_PROVINCES.map((p) => [p.code, p]),
+);

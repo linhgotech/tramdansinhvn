@@ -11,11 +11,11 @@ const SITE_URL = getSiteUrl();
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: 'Trạm Dân Sinh — Trợ lý Giọng nói & Mạng lưới Trạm Neo 3km Cần Thơ',
+    default: 'Trạm Dân Sinh V3.0 — Phát Sóng Nhu Cầu Ngược & Khiên Giá 30 Giây',
     template: '%s | Trạm Dân Sinh',
   },
   description:
-    'Nền tảng Trợ lý Giọng nói Dân sinh & Mạng lưới Trạm Neo 2 tầng theo tọa độ GPS: chạm Micro tìm cứu hộ xe, điện nước, thợ khóa, nhà thuốc trực đêm gần nhất tại TP. Cần Thơ & 34 tỉnh/thành.',
+    'Chạm Micro nói 1 câu — Phát sóng ngược tức thì tới Trạm & Micro-Pro quanh bạn trong 30 giây, đối chiếu Khiên Giá minh bạch, chốt kèo nguyên tử & Reveal Details an toàn tại TP. Cần Thơ & 34 tỉnh/thành.',
   manifest: '/manifest.json',
   icons: {
     icon: [
@@ -39,7 +39,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#7C3AED',
+  themeColor: '#4F7CF6',
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
@@ -49,7 +49,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="vi">
-      <body className="font-sans antialiased selection:bg-violet-200 selection:text-violet-950">
+      <body className="font-sans antialiased selection:bg-blue-100 selection:text-blue-950">
         <ToastProvider>
           <AppInstallProvider>
             <ServiceWorkerRegistrar />

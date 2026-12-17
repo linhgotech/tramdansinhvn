@@ -1,34 +1,24 @@
 /**
- * Canonical V2.0 Supabase/PostgreSQL table names for Trạm Dân Sinh.
- * Prefix `tramds_` guarantees clean isolation from any other project sharing the Supabase DB.
+ * MANDATORY DATABASE ISOLATION RULE (V3.0):
+ * 100% of PostgreSQL tables, RPCs, indexes, and enums MUST begin with `tramds_`.
  */
 export const TRAMDS_TABLES = {
-  PROVINCES: 'tramds_provinces',
-  WARDS: 'tramds_wards',
-  ADMIN_PROFILES: 'tramds_admin_profiles',
-  STATIONS: 'tramds_stations',
-  SOURCE_CANDIDATES: 'tramds_source_candidates',
-  STATION_CLAIMS: 'tramds_station_claims',
-  VOICE_REQUESTS: 'tramds_voice_requests',
-  UNMET_DEMANDS: 'tramds_unmet_demands',
-  CALL_SESSIONS: 'tramds_call_sessions',
-  STATION_REVIEWS: 'tramds_station_reviews',
-} as const;
-
-export const TRAMDS_RPCS = {
-  MATCH_NEARBY_STATIONS: 'match_nearby_stations',
-  RECALCULATE_STATION_TRUST_SCORE: 'recalculate_station_trust_score',
-  GET_DEMAND_GAP_HOTSPOTS: 'get_demand_gap_hotspots',
-  RUN_REPUTATION_SWEEP: 'tramds_reputation_sweep',
-} as const;
-
-export const DEFAULT_SITE_URL = 'https://tramdansinh.mapz.vn' as const;
-
-export const VOICE_AUDIO_LIMITS = {
-  MAX_AUDIO_BYTES: 500 * 1024, // 500KB ceiling (target 5-8s Opus = 25-45KB)
-  MAX_DURATION_MS: 10_000,
-  MIN_SPEECH_DURATION_MS: 550,
-  VAD_RMS_THRESHOLD: 0.015,
+  PROFILES: 'tramds_profiles',
+  LOCATIONS: 'tramds_locations',
+  PROVIDERS: 'tramds_providers',
+  PRICE_SHIELDS: 'tramds_price_shields',
+  DISPATCHES: 'tramds_dispatches',
+  DISPATCH_BIDS: 'tramds_dispatch_bids',
+  REVIEWS: 'tramds_reviews',
+  DEMAND_GAPS: 'tramds_demand_gaps',
+  SECURITY_DISPUTES: 'tramds_security_disputes',
 } as const;
 
 export type TramdsTableName = (typeof TRAMDS_TABLES)[keyof typeof TRAMDS_TABLES];
+
+export const TRAMDS_RPCS = {
+  FIND_WAVE_PROVIDERS: 'tramds_find_wave_providers',
+  ACCEPT_BID: 'tramds_accept_bid',
+  RECALCULATE_PROVIDER_METRICS: 'tramds_recalculate_provider_metrics',
+  CLEANUP_EXPIRED: 'tramds_cleanup_expired',
+} as const;

@@ -14,12 +14,6 @@ interface AppModalProps {
   footer?: ReactNode;
 }
 
-/**
- * Unified Crystal Glass Popup Modal
- * - Replaces all browser-native alert/confirm/prompt dialogs
- * - Mirrors reference UI's frosted rounded frame + circular top-right close button
- * - Responsive bottom-sheet on Mobile, centered floating glass modal on Tablet/PC
- */
 export function AppModal({
   open,
   onClose,
@@ -53,34 +47,32 @@ export function AppModal({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-[90] flex items-end justify-center bg-slate-950/30 p-0 backdrop-blur-md sm:items-center sm:p-4"
+      className="fixed inset-0 z-[90] flex items-end justify-center bg-slate-900/25 p-0 backdrop-blur-md sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className={`glass-panel pb-safe relative flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] ${maxWidthClass}`}
+        className={`bento-shell pb-safe relative flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] ${maxWidthClass}`}
       >
-        {/* Subtle iridescent top glow bar */}
         <div
-          className="h-1.5 w-full shrink-0"
+          className="h-1 w-full shrink-0"
           style={{
-            background: 'linear-gradient(90deg, #F472B6 0%, #9333EA 50%, #2DD4BF 100%)',
+            background: 'linear-gradient(90deg, #4F7CF6 0%, #38BDF8 55%, #10B981 100%)',
           }}
         />
 
-        {/* Modal Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-white/75 px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-bento-border bg-white/75 px-5 py-4">
           <div className="flex min-w-0 items-center gap-3">
             {icon && (
-              <div className="icon-orb-violet flex h-10 w-10 shrink-0 items-center justify-center rounded-full">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-bento-border bg-slate-50">
                 {icon}
               </div>
             )}
             <div className="min-w-0">
               <h3 className="text-base font-extrabold tracking-tight text-slate-950">{title}</h3>
               {subtitle && (
-                <p className="mt-0.5 text-xs font-medium text-slate-600">{subtitle}</p>
+                <p className="mt-0.5 text-xs font-medium text-slate-500">{subtitle}</p>
               )}
             </div>
           </div>
@@ -89,18 +81,16 @@ export function AppModal({
             type="button"
             onClick={onClose}
             aria-label="Đóng hộp thoại"
-            className="glass-circle-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+            className="bento-circle-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="flex-1 overflow-y-auto bg-white/55 px-5 py-4">{children}</div>
 
-        {/* Optional Footer */}
         {footer && (
-          <div className="border-t border-white/75 bg-white/40 px-5 py-3.5">{footer}</div>
+          <div className="border-t border-bento-border bg-white/80 px-5 py-3.5">{footer}</div>
         )}
       </div>
     </div>

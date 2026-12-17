@@ -1,8 +1,8 @@
 {
   "name": "tram-dan-sinh",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
-  "description": "Trạm Dân Sinh v2.0 — Voice-First & Hyper-Local Station Engine (tramdansinh.mapz.vn)",
+  "description": "Trạm Dân Sinh V3.0 — Mạng lưới Phát Sóng Nhu Cầu Ngược (Reverse Voice-Dispatch)",
   "workspaces": [
     "packages/*",
     "apps/*"
@@ -20,9 +20,7 @@
     "typecheck": "npm run typecheck:shared && npm run typecheck:api && npm run typecheck:web",
     "lint": "npm run lint --workspace=@tram-dan-sinh/api && npm run lint --workspace=@tram-dan-sinh/web",
     "test:unit": "npm run test --workspace=@tram-dan-sinh/shared && npm run test --workspace=@tram-dan-sinh/api",
-    "test:e2e": "npx playwright test --config=tests/playwright.config.ts",
-    "setup:prod": "node scripts/setup-production.mjs",
-    "ingest:osm": "npx tsx scripts/ingestion/sync_public_places.ts"
+    "test:e2e": "npx playwright test --config=tests/playwright.config.ts"
   },
   "engines": {
     "node": ">=20.0.0",

@@ -1,450 +1,664 @@
 'use client';
 
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  buildQuickPricePresets,
   CAN_THO_CENTER,
   CATEGORY_BY_ID,
-  type StationPublicRecord,
+  DISPATCH_CATEGORIES,
+  PROVINCE_BY_CODE,
+  VIETNAM_34_PROVINCES,
+  type DispatchCategoryId,
+  type DispatchRecord,
+  type ProviderPublicRecord,
 } from '@tram-dan-sinh/shared';
 import {
-  Building2,
-  CheckCircle2,
+  BadgeCheck,
+  Bell,
+  Clock,
+  Crosshair,
   Power,
-  Search,
-  Sparkles,
-  Webhook,
+  Radio,
+  RefreshCw,
+  ShieldCheck,
+  UserPlus,
 } from 'lucide-react';
 import {
-  fetchNearbyStations,
-  patchPartnerOnDuty,
-  postStationClaim,
+  fetchLiveWaves,
+  fetchPartnerProviders,
+  patchPartnerDuty,
+  postPartnerBid,
+  postRegisterMicroPro,
 } from '@/lib/api-client';
-import { FALLBACK_STATIONS } from '@/lib/fallback-data';
+import { formatVnd } from '@/lib/device';
+import { getSupabaseBrowserClient } from '@/lib/supabase-browser';
 import { AppHeader } from '@/components/AppHeader';
 import { AppInstallBanner } from '@/components/AppInstallHub';
 import { AppModal } from '@/components/ui/AppModal';
 import { CountdownProgressBar } from '@/components/ui/CountdownProgressBar';
-import { LuminousRing } from '@/components/ui/LuminousRing';
 import { PaginationBar } from '@/components/ui/PaginationBar';
 import { SearchableSelect, type SelectOption } from '@/components/ui/SearchableSelect';
 import { usePagination } from '@/components/ui/use-pagination';
-import { normalizeVi } from '@/components/ui/normalize-vi';
 import { useToast } from '@/components/ui/ToastProvider';
 
-export default function PartnerPortalPage() {
+const ETA_PRESETS = [5, 10, 15, 20] as const;
+
+const PROVINCE_OPTIONS: SelectOption[] = VIETNAM_34_PROVINCES.map((p) => ({
+  value: p.code,
+  label: p.name,
+  searchText: `${p.name} ${p.slug} ${p.code}`,
+}));
+
+const TYPE_OPTIONS: SelectOption[] = [
+  { value: 'micro_pro', label: 'Micro-Pro (Tay nghề quanh nhà)', sublabel: 'Rảnh giờ nào bật trực chiến giờ đó' },
+  { value: 'fixed_anchor', label: 'Trạm Cố Định (Tiệm / Xưởng)', sublabel: 'Có mặt bằng & đội thợ cố định' },
+];
+
+function playIncomingWaveChime() {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1174, ctx.currentTime + 0.16);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.3);
+  } catch {
+    // Ignore autoplay restriction
+  }
+}
+
+export default function PartnerBentoHubPage() {
   const { pushToast } = useToast();
 
-  const [stations, setStations] = useState<StationPublicRecord[]>(FALLBACK_STATIONS);
-  const [syncingList, setSyncingList] = useState(true);
-  const [selectedId, setSelectedId] = useState<string>(FALLBACK_STATIONS[0]!.id);
-  const [toggling, setToggling] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [stationSearch, setStationSearch] = useState('');
+  const [providers, setProviders] = useState<ProviderPublicRecord[]>([]);
+  const [selectedProviderId, setSelectedProviderId] = useState<string>('');
+  const [liveWaves, setLiveWaves] = useState<DispatchRecord[]>([]);
+  const [busyLabel, setBusyLabel] = useState<string | null>('Đang đồng bộ hộp sóng trực tiếp...');
 
-  // Claim Station form
-  const [claimStationId, setClaimStationId] = useState<string>(
-    FALLBACK_STATIONS.find((s) => s.tier === 'community_listed')?.id ?? FALLBACK_STATIONS[0]!.id,
+  // Per-dispatch 1-tap quote selection (zero keyboard typing!)
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, number>>({});
+  const [etaDrafts, setEtaDrafts] = useState<Record<string, number>>({});
+  const [submittingWaveId, setSubmittingWaveId] = useState<string | null>(null);
+
+  // Micro-Pro 2-minute Registration Modal
+  const [showRegisterModal, setShowRegisterModal] = useState(false);
+  const [regName, setRegName] = useState('');
+  const [regType, setRegType] = useState<'micro_pro' | 'fixed_anchor'>('micro_pro');
+  const [regCats, setRegCats] = useState<DispatchCategoryId[]>(['vehicle_rescue']);
+  const [regPhone, setRegPhone] = useState('');
+  const [regAddress, setRegAddress] = useState('');
+  const [regProvince, setRegProvince] = useState('CT');
+  const [regCccd4, setRegCccd4] = useState('');
+
+  const knownWaveIdsRef = useRef<Set<string>>(new Set());
+
+  const loadHub = useCallback(
+    async (silent = false) => {
+      if (!silent) setBusyLabel('Đang đồng bộ Trạm & Hộp sóng Realtime...');
+      try {
+        const [provList, waves] = await Promise.all([
+          fetchPartnerProviders(),
+          fetchLiveWaves(),
+        ]);
+        setProviders(provList);
+        setSelectedProviderId((prev) => prev || provList[0]?.id || '');
+
+        // Play alert chime when brand-new wave arrives
+        const hasBrandNew =
+          knownWaveIdsRef.current.size > 0 &&
+          waves.some((w) => !knownWaveIdsRef.current.has(w.id));
+        if (hasBrandNew) {
+          playIncomingWaveChime();
+          pushToast({
+            tone: 'info',
+            title: 'Có sóng nhu cầu mới quanh bạn!',
+            description: 'Chạm chọn giá gợi ý + phút tới để gửi báo giá 1 chạm.',
+          });
+        }
+        knownWaveIdsRef.current = new Set(waves.map((w) => w.id));
+        setLiveWaves(waves);
+      } catch (err) {
+        if (!silent) {
+          pushToast({
+            tone: 'error',
+            title: 'Không tải được dữ liệu đối tác',
+            description: err instanceof Error ? err.message : 'Vui lòng thử lại.',
+          });
+        }
+      } finally {
+        setBusyLabel(null);
+      }
+    },
+    [pushToast],
   );
-  const [claimantName, setClaimantName] = useState('');
-  const [claimantPhone, setClaimantPhone] = useState('');
-  const [proofNote, setProofNote] = useState('');
-  const [claiming, setClaiming] = useState(false);
-  const [claimResult, setClaimResult] = useState<string | null>(null);
-
-  // Webhook setup guide modal
-  const [showWebhookModal, setShowWebhookModal] = useState(false);
 
   useEffect(() => {
     let active = true;
-    void fetchNearbyStations({
-      lat: CAN_THO_CENTER.lat,
-      lng: CAN_THO_CENTER.lng,
-      maxRadiusMeters: 15_000,
-    })
-      .then((list) => {
-        if (active && list.length > 0) setStations(list);
-      })
-      .finally(() => {
-        if (active) setSyncingList(false);
-      });
+    const init = async () => {
+      if (!active) return;
+      await loadHub(true);
+    };
+    void init();
+    const sb = getSupabaseBrowserClient();
+    const channel = sb
+      ? sb
+          .channel('tramds-partner-live-waves')
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'tramds_dispatches' },
+            () => void loadHub(true),
+          )
+          .subscribe()
+      : null;
+
+    const timer = window.setInterval(() => void loadHub(true), 4000);
     return () => {
       active = false;
+      window.clearInterval(timer);
+      if (sb && channel) void sb.removeChannel(channel);
     };
-  }, []);
+  }, [loadHub]);
 
-  const currentStation = stations.find((s) => s.id === selectedId) ?? stations[0];
-  const tier2Stations = useMemo(
-    () => stations.filter((s) => s.tier === 'community_listed'),
-    [stations],
+  const activeProvider = useMemo(
+    () => providers.find((p) => p.id === selectedProviderId) ?? providers[0] ?? null,
+    [providers, selectedProviderId],
   );
 
-  const stationSelectOptions: SelectOption[] = useMemo(
+  const providerOptions: SelectOption[] = useMemo(
     () =>
-      stations.map((s) => ({
-        value: s.id,
-        label: s.display_name,
-        sublabel: `${CATEGORY_BY_ID[s.category].shortLabel} • ${s.is_on_duty ? 'Đang trực chiến' : 'Tạm nghỉ'}`,
-        searchText: `${s.display_name} ${s.address_text} ${CATEGORY_BY_ID[s.category].label}`,
+      providers.map((p) => ({
+        value: p.id,
+        label: p.display_name,
+        sublabel: `${p.provider_type === 'micro_pro' ? 'Micro-Pro' : 'Trạm cố định'} • ${p.is_on_duty ? 'Đang trực chiến' : 'Tạm nghỉ'}`,
+        searchText: `${p.display_name} ${p.address_text}`,
       })),
-    [stations],
+    [providers],
   );
 
-  const claimSelectOptions: SelectOption[] = useMemo(
-    () =>
-      (tier2Stations.length > 0 ? tier2Stations : stations).map((s) => ({
-        value: s.id,
-        label: s.display_name,
-        sublabel: s.address_text,
-        searchText: `${s.display_name} ${s.address_text}`,
-      })),
-    [tier2Stations, stations],
-  );
+  const wavesPage = usePagination(liveWaves, 5);
 
-  const filteredList = useMemo(() => {
-    const q = normalizeVi(stationSearch);
-    if (!q) return stations;
-    return stations.filter((s) =>
-      normalizeVi(`${s.display_name} ${s.address_text} ${CATEGORY_BY_ID[s.category].label}`).includes(
-        q,
-      ),
+  const handleToggleDuty = async (withGps = false) => {
+    if (!activeProvider) return;
+    setBusyLabel(
+      withGps
+        ? 'Đang cập nhật GPS mới & bật Trực chiến...'
+        : 'Đang đồng bộ công tắc Trực chiến...',
     );
-  }, [stations, stationSearch]);
 
-  const pagination = usePagination(filteredList, 5);
+    const runUpdate = async (lat?: number, lng?: number) => {
+      try {
+        const nextDuty = withGps ? true : !activeProvider.is_on_duty;
+        const updated = await patchPartnerDuty({
+          providerId: activeProvider.id,
+          isOnDuty: nextDuty,
+          lat,
+          lng,
+        });
+        setProviders((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+        pushToast({
+          tone: updated.is_on_duty ? 'success' : 'info',
+          title: updated.is_on_duty
+            ? 'Đã BẬT Trực chiến — Sẵn sàng nhận sóng!'
+            : 'Đã chuyển sang Tạm nghỉ',
+          description: updated.display_name,
+        });
+      } catch (err) {
+        pushToast({
+          tone: 'error',
+          title: 'Lỗi cập nhật trạng thái',
+          description: err instanceof Error ? err.message : 'Vui lòng thử lại.',
+        });
+      } finally {
+        setBusyLabel(null);
+      }
+    };
 
-  const handleToggleOnDuty = async () => {
-    if (!currentStation) return;
-    setToggling(true);
-    setStatusMsg(null);
-    const nextState = !currentStation.is_on_duty;
-    try {
-      await patchPartnerOnDuty(currentStation.id, nextState);
-      setStations((prev) =>
-        prev.map((s) => (s.id === currentStation.id ? { ...s, is_on_duty: nextState } : s)),
+    if (withGps && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => void runUpdate(pos.coords.latitude, pos.coords.longitude),
+        () => void runUpdate(),
+        { enableHighAccuracy: true, timeout: 5000 },
       );
-      const msg = nextState
-        ? 'Đã BẬT Trực chiến! Trạm của bạn đã được đẩy lên vị trí ưu tiên trên Radar.'
-        : 'Đã TẮT Trực chiến (Tạm nghỉ). Khách sẽ thấy trạng thái tạm nghỉ của bạn.';
-      setStatusMsg(msg);
-      pushToast({
-        tone: nextState ? 'success' : 'info',
-        title: nextState ? 'Đã BẬT Trực chiến' : 'Đã chuyển sang Tạm nghỉ',
-        description: currentStation.display_name,
+      return;
+    }
+
+    await runUpdate();
+  };
+
+  const handleSubmitQuickBid = async (wave: DispatchRecord) => {
+    if (!activeProvider) return;
+    const presets = buildQuickPricePresets(wave.price_shield_min, wave.price_shield_max);
+    const quotedPriceVnd = priceDrafts[wave.id] ?? presets[1] ?? wave.price_shield_min;
+    const etaMinutes = etaDrafts[wave.id] ?? 10;
+
+    setSubmittingWaveId(wave.id);
+    try {
+      await postPartnerBid(wave.id, {
+        providerId: activeProvider.id,
+        quotedPriceVnd,
+        etaMinutes,
+        note: `Có mặt sau ${etaMinutes} phút — báo đúng Khiên Giá`,
       });
+      pushToast({
+        tone: 'success',
+        title: `Đã gửi báo giá ${formatVnd(quotedPriceVnd)} (${etaMinutes}p)!`,
+        description: 'Báo giá đã hiển thị tức thì trên máy của người dân.',
+      });
+      await loadHub(true);
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Không thể đổi trạng thái lúc này.');
+      pushToast({
+        tone: 'error',
+        title: 'Chưa gửi được báo giá',
+        description: err instanceof Error ? err.message : 'Vui lòng thử lại.',
+      });
     } finally {
-      setToggling(false);
+      setSubmittingWaveId(null);
     }
   };
 
-  const handleClaim = async (e: FormEvent) => {
+  const handleRegisterMicroPro = async (e: FormEvent) => {
     e.preventDefault();
-    setClaiming(true);
-    setClaimResult(null);
+    setBusyLabel('Đang gửi hồ sơ đăng ký Micro-Pro (xác thực CCCD)...');
+    const prov = PROVINCE_BY_CODE[regProvince] ?? PROVINCE_BY_CODE.CT!;
     try {
-      const res = await postStationClaim(claimStationId, {
-        claimantName,
-        claimantPhone,
-        proofNote,
+      const res = await postRegisterMicroPro({
+        displayName: regName,
+        providerType: regType,
+        categories: regCats,
+        plainPhone: regPhone,
+        addressText: regAddress,
+        provinceCode: regProvince,
+        lat: prov.centerLat || CAN_THO_CENTER.lat,
+        lng: prov.centerLng || CAN_THO_CENTER.lng,
+        serviceRadiusMeters: 3500,
+        cccdLast4: regCccd4 || undefined,
       });
-      setClaimResult(res.message);
-      setClaimantName('');
-      setClaimantPhone('');
-      setProofNote('');
-      pushToast({
-        tone: 'success',
-        title: 'Đã gửi hồ sơ Claim Station',
-        description: res.message,
-      });
+      setShowRegisterModal(false);
+      setRegName('');
+      setRegPhone('');
+      setRegAddress('');
+      setRegCccd4('');
+      pushToast({ tone: 'success', title: 'Đăng ký thành công!', description: res.message });
+      await loadHub(true);
     } catch (err) {
-      setClaimResult(err instanceof Error ? err.message : 'Gửi yêu cầu thất bại.');
+      pushToast({
+        tone: 'error',
+        title: 'Đăng ký thất bại',
+        description: err instanceof Error ? err.message : 'Kiểm tra lại thông tin.',
+      });
     } finally {
-      setClaiming(false);
+      setBusyLabel(null);
     }
   };
 
   return (
     <div className="min-h-[100dvh] pb-16">
-      <AppHeader active="partner" subtitle="Cổng Đối Tác Trạm Neo • Trực Chiến 1 Chạm" />
+      <AppHeader
+        active="partner"
+        subtitle="Partner & Micro-Pro Hub • Bật Trực Chiến & Báo Giá 1 Chạm"
+      />
 
-      <main className="mx-auto max-w-5xl space-y-6 px-3 pt-5 sm:px-4">
+      <main className="mx-auto max-w-5xl space-y-5 px-3 pt-4 sm:px-4">
         <CountdownProgressBar
-          active={syncingList}
+          active={Boolean(busyLabel)}
           estimatedMs={1800}
-          label="Đang đồng bộ danh sách Trạm Neo từ hệ thống..."
+          label={busyLabel ?? 'Đang xử lý...'}
         />
 
-        <AppInstallBanner />
+        {/* Top Partner Control Bento */}
+        <section className="bento-shell rounded-[28px] p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-xl font-black tracking-tight text-slate-950">
+                Công Tắc Trực Chiến &amp; Hộp Sóng Nhu Cầu
+              </h1>
+              <p className="mt-0.5 text-xs font-medium text-slate-500">
+                Rảnh giờ nào bật Trực chiến giờ đó — nhận sóng bán kính 2–5km và báo giá 1 chạm.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setShowRegisterModal(true)}
+                className="btn-cobalt inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
+              >
+                <UserPlus className="h-3.5 w-3.5" /> Đăng ký Micro-Pro (2 phút)
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadHub(false)}
+                className="btn-ceramic inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Làm mới
+              </button>
+            </div>
+          </div>
 
-        {/* Giant 1-Button On-Duty Toggle Bento */}
-        {currentStation && (
-          <section className="glass-panel rounded-[30px] p-5 sm:p-6">
-            <div className="grid gap-5 md:grid-cols-[1fr_180px] md:items-center">
-              <div className="space-y-4">
+          {activeProvider && (
+            <div className="mt-5 grid gap-4 md:grid-cols-[1fr_280px]">
+              <div className="space-y-3">
                 <div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1 text-[11px] font-extrabold text-teal-800 shadow-xs">
-                    <Sparkles className="h-3.5 w-3.5 text-luminous-violet" /> Cổng Đối Tác Trạm Neo
-                  </span>
-                  <h1 className="mt-2 text-xl font-black tracking-tight text-slate-950 sm:text-2xl">
-                    Nút Gạt Trực Chiến Thời Gian Thực
-                  </h1>
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-extrabold text-slate-700">
-                    Chọn Trạm của bạn (hỗ trợ tìm nhanh):
+                  <label className="mb-1 block text-xs font-bold text-slate-600">
+                    Chọn tài khoản Trạm / Micro-Pro (có tìm nhanh):
                   </label>
                   <SearchableSelect
-                    value={currentStation.id}
-                    onChange={setSelectedId}
-                    options={stationSelectOptions}
-                    searchPlaceholder="Gõ tên Trạm hoặc dịch vụ..."
-                    ariaLabel="Chọn Trạm của bạn"
+                    value={activeProvider.id}
+                    onChange={setSelectedProviderId}
+                    options={providerOptions}
+                    searchPlaceholder="Tìm nhanh tên Trạm, thợ..."
+                    ariaLabel="Chọn hồ sơ đối tác"
                   />
                 </div>
 
-                <CountdownProgressBar
-                  active={toggling}
-                  variant="compact"
-                  estimatedMs={1500}
-                  label="Đang cập nhật trạng thái Trực chiến lên Radar GPS..."
-                />
+                <div className="grid grid-cols-3 gap-2.5 text-center">
+                  <div className="bento-card rounded-2xl p-3">
+                    <div className="text-[11px] font-semibold text-slate-500">Điểm Uy tín</div>
+                    <div className="mt-0.5 text-xl font-black tabular-nums text-emerald-700">
+                      {activeProvider.trust_score}/100
+                    </div>
+                  </div>
+                  <div className="bento-card rounded-2xl p-3">
+                    <div className="text-[11px] font-semibold text-slate-500">Tỷ lệ nhận kèo</div>
+                    <div className="mt-0.5 text-xl font-black tabular-nums text-fintech-cobalt-deep">
+                      {Math.round(activeProvider.acceptance_rate * 100)}%
+                    </div>
+                  </div>
+                  <div className="bento-card rounded-2xl p-3">
+                    <div className="text-[11px] font-semibold text-slate-500">Tốc độ trung bình</div>
+                    <div className="mt-0.5 text-xl font-black tabular-nums text-slate-950">
+                      {activeProvider.median_eta_min}p
+                    </div>
+                  </div>
+                </div>
+              </div>
 
+              <div className="flex flex-col justify-between gap-2.5">
                 <button
                   type="button"
                   data-testid="partner-onduty-toggle"
-                  disabled={toggling}
-                  onClick={() => void handleToggleOnDuty()}
-                  className={`flex min-h-[80px] w-full flex-col items-center justify-center rounded-[24px] px-6 py-4 transition active:scale-[0.99] disabled:opacity-60 ${
-                    currentStation.is_on_duty ? 'btn-luminous-aqua' : 'btn-luminous-pearl'
+                  onClick={() => void handleToggleDuty(false)}
+                  className={`flex min-h-[86px] flex-col items-center justify-center rounded-[22px] px-4 py-4 font-black transition ${
+                    activeProvider.is_on_duty ? 'btn-emerald' : 'btn-obsidian'
                   }`}
                 >
-                  <div className="flex items-center gap-2 text-base font-black sm:text-lg">
-                    <Power className="h-6 w-6" />
-                    {currentStation.is_on_duty
-                      ? 'ĐANG TRỰC CHIẾN (ƯU TIÊN TOP)'
-                      : 'ĐANG TẠM NGHỈ'}
-                  </div>
-                  <span className="mt-1 text-xs font-semibold opacity-90">
-                    {toggling
-                      ? 'Đang đồng bộ trạng thái tức thì...'
-                      : 'Chạm 1 lần để đổi trạng thái Trực chiến / Tạm nghỉ'}
+                  <span className="flex items-center gap-2 text-base">
+                    <Power className="h-5 w-5" />
+                    {activeProvider.is_on_duty ? 'ĐANG TRỰC CHIẾN' : 'ĐANG TẠM NGHỈ'}
+                  </span>
+                  <span className="mt-1 text-[11px] font-medium opacity-90">
+                    Chạm để đổi trạng thái ngay
                   </span>
                 </button>
 
-                {statusMsg && (
-                  <div className="glass-row flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-extrabold text-teal-900">
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-teal-600" />
-                    <span>{statusMsg}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Right LuminousRing Trust Score Tile */}
-              <div className="glass-card flex flex-col items-center justify-center rounded-[24px] p-4 text-center">
-                <p className="mb-2 text-xs font-extrabold text-slate-700">Điểm Uy Tín</p>
-                <LuminousRing
-                  value={currentStation.trust_score}
-                  max={100}
-                  size={104}
-                  strokeWidth={8}
-                  centerLabel={`${currentStation.trust_score}`}
-                  subLabel="/ 100"
-                />
                 <button
                   type="button"
-                  onClick={() => setShowWebhookModal(true)}
-                  className="btn-luminous-pearl mt-3 inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-extrabold text-luminous-violet"
+                  onClick={() => void handleToggleDuty(true)}
+                  className="btn-ceramic inline-flex items-center justify-center gap-1.5 rounded-full py-2 text-xs font-bold text-fintech-cobalt-deep"
                 >
-                  <Webhook className="h-3.5 w-3.5" /> Bot Zalo / TG
+                  <Crosshair className="h-3.5 w-3.5" /> Cập nhật GPS hiện tại (Micro-Pro)
                 </button>
               </div>
             </div>
-          </section>
-        )}
+          )}
+        </section>
 
-        {/* Paginated Managed Stations Quick List (5, 10, 20, 50 pure numbers) */}
-        <section className="glass-panel space-y-3.5 rounded-[28px] p-5 sm:p-6">
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="text-base font-black text-slate-950">
-              Danh sách Trạm trong mạng lưới ({filteredList.length})
+        {/* Live Incoming Waves Inbox — 1-Tap Bidding (Zero Keyboard!) */}
+        <section className="bento-shell space-y-4 rounded-[28px] p-5 sm:p-6">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-black text-slate-950">
+              <Bell className="h-5 w-5 text-fintech-cobalt" />
+              Hộp Sóng Đang Phát Quanh Bạn ({liveWaves.length})
             </h2>
-            <div className="relative w-full sm:w-64">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-luminous-violet" />
-              <input
-                type="text"
-                value={stationSearch}
-                onChange={(e) => {
-                  setStationSearch(e.target.value);
-                  pagination.setPage(1);
-                }}
-                placeholder="Tìm nhanh Trạm..."
-                className="glass-input w-full rounded-full py-2 pl-10 pr-4 text-xs font-semibold"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            {pagination.pageItems.map((st) => {
-              const isSelected = st.id === currentStation?.id;
-              return (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => setSelectedId(st.id)}
-                  className={`glass-row flex w-full items-center justify-between gap-3 rounded-full px-3.5 py-2.5 text-left transition ${
-                    isSelected ? 'ring-2 ring-luminous-violet' : 'hover:bg-white/90'
-                  }`}
-                >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-black tabular-nums ${
-                        st.is_on_duty ? 'icon-orb-aqua text-teal-800' : 'icon-orb-violet text-luminous-violet'
-                      }`}
-                    >
-                      {st.trust_score}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-extrabold text-slate-950">
-                        {st.display_name}
-                      </div>
-                      <div className="truncate text-[11px] font-medium text-slate-500">
-                        {CATEGORY_BY_ID[st.category].shortLabel} • {st.address_text}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-full px-3 py-1 text-[10px] font-extrabold ${
-                      st.is_on_duty
-                        ? 'btn-luminous-aqua'
-                        : 'bg-slate-200/80 text-slate-700'
-                    }`}
-                  >
-                    {st.is_on_duty ? 'Trực chiến' : 'Tạm nghỉ'}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <PaginationBar
-            totalItems={pagination.totalItems}
-            page={pagination.page}
-            pageSize={pagination.pageSize}
-            onPageChange={pagination.setPage}
-            onPageSizeChange={pagination.setPageSize}
-          />
-        </section>
-
-        {/* Claim Station Registration */}
-        <section className="glass-panel rounded-[28px] p-5 sm:p-6">
-          <h2 className="flex items-center gap-2 text-base font-black text-slate-950">
-            <span className="icon-orb-amber flex h-8 w-8 items-center justify-center rounded-full">
-              <Building2 className="h-4 w-4 text-amber-700" />
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-extrabold text-emerald-700">
+              <Radio className="h-3 w-3 animate-pulse" /> Realtime Live
             </span>
-            Đăng ký &ldquo;Tôi là chủ cơ sở này&rdquo; (Nâng Tầng 2 → Trạm Neo Tầng 1)
-          </h2>
-          <p className="mt-1 text-xs font-medium text-slate-600">
-            Chủ cơ sở trên danh sách Điểm Tham Khảo Tầng 2 xác nhận sở hữu để nhận huy hiệu Xác thực
-            và mở khóa nút gạt Trực chiến.
-          </p>
+          </div>
 
-          <form onSubmit={(e) => void handleClaim(e)} className="mt-4 space-y-3.5 text-sm">
-            <CountdownProgressBar
-              active={claiming}
-              variant="compact"
-              estimatedMs={2000}
-              label="Đang gửi hồ sơ xác nhận chủ cơ sở..."
-            />
+          <CountdownProgressBar
+            active={Boolean(submittingWaveId)}
+            variant="compact"
+            estimatedMs={1400}
+            label="Đang bắn báo giá 1 chạm tới màn hình người dân..."
+          />
 
-            <div>
-              <label className="mb-1 block text-xs font-extrabold text-slate-700">
-                Chọn cơ sở cần xác nhận quyền sở hữu (có tìm nhanh):
-              </label>
-              <SearchableSelect
-                value={claimStationId}
-                onChange={setClaimStationId}
-                options={claimSelectOptions}
-                searchPlaceholder="Tìm nhanh tên tiệm, địa chỉ..."
-                ariaLabel="Chọn cơ sở Claim Station"
-              />
+          {liveWaves.length === 0 ? (
+            <div className="bento-card rounded-[22px] p-8 text-center text-xs font-semibold text-slate-500">
+              Hiện chưa có phiên phát sóng mới. Giữ trạng thái <strong>Đang Trực chiến</strong> để
+              nhận chuông báo ngay khi có cư dân cần gấp quanh bạn!
             </div>
+          ) : (
+            <>
+              <div className="space-y-3.5">
+                {wavesPage.pageItems.map((wave) => {
+                  const presets = buildQuickPricePresets(
+                    wave.price_shield_min,
+                    wave.price_shield_max,
+                  );
+                  const chosenPrice = priceDrafts[wave.id] ?? presets[1] ?? wave.price_shield_min;
+                  const chosenEta = etaDrafts[wave.id] ?? 10;
+                  const alreadyBid = Boolean(
+                    activeProvider && wave.bids.some((b) => b.provider_id === activeProvider.id),
+                  );
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <input
-                required
-                value={claimantName}
-                onChange={(e) => setClaimantName(e.target.value)}
-                placeholder="Họ tên chủ cơ sở"
-                className="glass-input rounded-2xl px-3.5 py-2.5 text-xs font-semibold"
-              />
-              <input
-                required
-                value={claimantPhone}
-                onChange={(e) => setClaimantPhone(e.target.value)}
-                placeholder="SĐT / Zalo xác minh (VD: 0907123456)"
-                className="glass-input rounded-2xl px-3.5 py-2.5 text-xs font-semibold"
-              />
-            </div>
+                  return (
+                    <article
+                      key={wave.id}
+                      data-testid="partner-wave-card"
+                      className="bento-card space-y-3.5 rounded-[22px] p-4 sm:p-5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-extrabold text-fintech-cobalt-deep">
+                              {CATEGORY_BY_ID[wave.category].shortLabel}
+                            </span>
+                            <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-800">
+                              Đợt {wave.current_wave}
+                            </span>
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-extrabold tabular-nums text-emerald-700">
+                              <ShieldCheck className="h-3 w-3" /> Khiên Giá:{' '}
+                              {formatVnd(wave.price_shield_min)} – {formatVnd(wave.price_shield_max)}
+                            </span>
+                          </div>
+                          <h3 className="mt-2 text-base font-black text-slate-950">
+                            {wave.clean_summary}
+                          </h3>
+                        </div>
+                        <span className="text-xs font-bold text-slate-500">
+                          Đã có {wave.bids.length} báo giá
+                        </span>
+                      </div>
 
-            <textarea
-              required
-              minLength={6}
-              rows={2}
-              value={proofNote}
-              onChange={(e) => setProofNote(e.target.value)}
-              placeholder="Mô tả địa chỉ bảng hiệu, khung giá niêm yết & giờ trực đêm..."
-              className="glass-input w-full rounded-2xl px-3.5 py-2.5 text-xs font-semibold"
-            />
+                      {alreadyBid ? (
+                        <div className="flex items-center gap-2 rounded-2xl bg-emerald-50 px-4 py-2.5 text-xs font-extrabold text-emerald-800">
+                          <BadgeCheck className="h-4 w-4" /> Bạn đã gửi báo giá cho phiên này — đang
+                          chờ người dân bấm Chốt!
+                        </div>
+                      ) : (
+                        <div className="bento-subcard space-y-3 rounded-2xl p-3.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] font-extrabold text-slate-600">
+                              1. Chọn giá chuẩn Khiên Giá:
+                            </span>
+                            {presets.map((price) => (
+                              <button
+                                key={price}
+                                type="button"
+                                onClick={() =>
+                                  setPriceDrafts((prev) => ({ ...prev, [wave.id]: price }))
+                                }
+                                className={`rounded-full px-3.5 py-1.5 text-xs font-extrabold tabular-nums transition ${
+                                  chosenPrice === price ? 'btn-cobalt' : 'btn-ceramic'
+                                }`}
+                              >
+                                {formatVnd(price)}
+                              </button>
+                            ))}
+                          </div>
 
-            {claimResult && (
-              <div className="glass-row rounded-2xl px-3.5 py-2.5 text-xs font-extrabold text-teal-900">
-                {claimResult}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-slate-600">
+                                <Clock className="h-3.5 w-3.5" /> 2. Phút tới:
+                              </span>
+                              {ETA_PRESETS.map((eta) => (
+                                <button
+                                  key={eta}
+                                  type="button"
+                                  onClick={() =>
+                                    setEtaDrafts((prev) => ({ ...prev, [wave.id]: eta }))
+                                  }
+                                  className={`rounded-full px-3 py-1.5 text-xs font-extrabold tabular-nums transition ${
+                                    chosenEta === eta ? 'btn-obsidian' : 'btn-ceramic'
+                                  }`}
+                                >
+                                  {eta} phút
+                                </button>
+                              ))}
+                            </div>
+
+                            <button
+                              type="button"
+                              data-testid="partner-submit-bid-btn"
+                              disabled={Boolean(submittingWaveId)}
+                              onClick={() => void handleSubmitQuickBid(wave)}
+                              className="btn-emerald rounded-full px-5 py-2.5 text-xs font-extrabold disabled:opacity-50"
+                            >
+                              Gửi báo giá {formatVnd(chosenPrice)} ({chosenEta}p)
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
               </div>
-            )}
 
-            <button
-              type="submit"
-              disabled={claiming}
-              className="btn-luminous-violet rounded-full px-6 py-2.5 text-xs font-extrabold disabled:opacity-60"
-            >
-              {claiming ? 'Đang gửi hồ sơ...' : 'Gửi yêu cầu Xác nhận Chủ cơ sở'}
-            </button>
-          </form>
+              <PaginationBar
+                totalItems={wavesPage.totalItems}
+                page={wavesPage.page}
+                pageSize={wavesPage.pageSize}
+                onPageChange={wavesPage.setPage}
+                onPageSizeChange={wavesPage.setPageSize}
+              />
+            </>
+          )}
         </section>
+
+        <AppInstallBanner />
       </main>
 
-      {/* Custom Luminous Popup: Zalo / Telegram Webhook Guide */}
+      {/* 2-Minute Micro-Pro Registration Modal */}
       <AppModal
-        open={showWebhookModal}
-        onClose={() => setShowWebhookModal(false)}
-        title="Bật/Tắt Trực Chiến Qua Bot Zalo / Telegram"
-        subtitle="Bảo mật chữ ký HMAC-SHA256 — thao tác rảnh tay trong 2 giây"
-        icon={<Webhook className="h-5 w-5 text-luminous-violet" />}
-        maxWidthClass="max-w-md"
+        open={showRegisterModal}
+        onClose={() => setShowRegisterModal(false)}
+        title="Đăng Ký Trạm / Micro-Pro Quanh Nhà"
+        subtitle="Hoàn tất trong 2 phút • Admin Địa bàn xác thực CCCD và kích hoạt trực chiến"
+        icon={<UserPlus className="h-5 w-5 text-fintech-cobalt" />}
+        maxWidthClass="max-w-lg"
       >
-        <div className="space-y-3 text-xs leading-relaxed text-slate-700">
-          <div className="glass-row rounded-2xl p-3.5">
-            <p className="font-extrabold text-slate-950">Cú pháp nhắn tin nhanh:</p>
-            <p className="mt-1">
-              Nhắn <code className="rounded bg-violet-100 px-1.5 py-0.5 font-bold text-violet-900">/truc</code> để bật
-              Trực chiến (ưu tiên lên đầu Radar) hoặc{' '}
-              <code className="rounded bg-slate-200 px-1.5 py-0.5 font-bold text-slate-900">/nghi</code> để chuyển sang
-              Tạm nghỉ.
-            </p>
+        <form onSubmit={(e) => void handleRegisterMicroPro(e)} className="space-y-3 text-xs">
+          <input
+            required
+            value={regName}
+            onChange={(e) => setRegName(e.target.value)}
+            placeholder="Tên thợ / Tên tiệm (VD: Anh Minh Micro-Pro Sửa Xe Ninh Kiều)"
+            className="bento-input w-full rounded-2xl px-3.5 py-2.5 font-semibold"
+          />
+
+          <SearchableSelect
+            value={regType}
+            onChange={(v) => setRegType(v as 'micro_pro' | 'fixed_anchor')}
+            options={TYPE_OPTIONS}
+            searchPlaceholder="Tìm loại hình..."
+            ariaLabel="Chọn mô hình đối tác"
+          />
+
+          <div>
+            <p className="mb-1.5 font-bold text-slate-700">Chọn tay nghề phục vụ:</p>
+            <div className="flex flex-wrap gap-1.5">
+              {DISPATCH_CATEGORIES.map((c) => {
+                const active = regCats.includes(c.id);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() =>
+                      setRegCats((prev) =>
+                        prev.includes(c.id)
+                          ? prev.length > 1
+                            ? prev.filter((x) => x !== c.id)
+                            : prev
+                          : [...prev, c.id],
+                      )
+                    }
+                    className={`rounded-full px-3 py-1.5 text-[11px] font-bold ${
+                      active ? 'btn-cobalt' : 'btn-ceramic'
+                    }`}
+                  >
+                    {c.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="glass-row rounded-2xl p-3.5">
-            <p className="font-extrabold text-slate-950">Endpoint Webhook bảo mật:</p>
-            <p className="mt-1 break-all font-mono text-[11px] text-teal-800">
-              POST /api/v1/webhooks/partner-toggle
-            </p>
-            <p className="mt-1 text-[11px] text-slate-600">
-              Bắt buộc kèm header <code className="font-bold">x-webhook-signature</code> ký bằng
-              <code className="font-bold"> PARTNER_WEBHOOK_SECRET</code>.
-            </p>
+
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <input
+              required
+              value={regPhone}
+              onChange={(e) => setRegPhone(e.target.value)}
+              placeholder="SĐT (mã hóa AES-256-GCM)"
+              className="bento-input rounded-2xl px-3.5 py-2.5 font-semibold"
+            />
+            <input
+              value={regCccd4}
+              maxLength={4}
+              onChange={(e) => setRegCccd4(e.target.value.replace(/[^0-9]/g, ''))}
+              placeholder="4 số cuối CCCD (đối chiếu)"
+              className="bento-input rounded-2xl px-3.5 py-2.5 font-semibold tabular-nums"
+            />
           </div>
-        </div>
+
+          <input
+            required
+            value={regAddress}
+            onChange={(e) => setRegAddress(e.target.value)}
+            placeholder="Địa chỉ khu vực hoạt động..."
+            className="bento-input w-full rounded-2xl px-3.5 py-2.5 font-semibold"
+          />
+
+          <SearchableSelect
+            value={regProvince}
+            onChange={setRegProvince}
+            options={PROVINCE_OPTIONS}
+            searchPlaceholder="Tìm nhanh 34 tỉnh/thành..."
+            ariaLabel="Chọn tỉnh thành hoạt động"
+          />
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowRegisterModal(false)}
+              className="btn-ceramic rounded-full px-4 py-2 font-bold"
+            >
+              Hủy
+            </button>
+            <button type="submit" className="btn-cobalt rounded-full px-5 py-2 font-bold">
+              Gửi hồ sơ duyệt CCCD
+            </button>
+          </div>
+        </form>
       </AppModal>
     </div>
   );

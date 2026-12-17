@@ -4,38 +4,25 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { CountdownProgressBar } from '@/components/ui/CountdownProgressBar';
 
-const CURRENT_BUILD_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? 'v2.1';
-const RELOAD_GUARD_KEY = 'tramds_synced_build_version';
+const CURRENT_BUILD_VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? 'v3.0';
+const RELOAD_GUARD_KEY = 'tramds_v3_synced_build';
 
-/**
- * Seamless Auto-Update Engine for Installed Mobile / Tablet PWAs & Web Browsers
- * - Registers /sw.js with updateViaCache: 'none'
- * - Checks /api/app-version (no-store) on mount, visibilitychange (re-opening app), online, and every 5 mins
- * - When a new Vercel build is deployed: shows a sleek Luminous Frost countdown bar, clears old caches,
- *   activates the new Service Worker, and silently reloads ONCE so the installed app stays 100% synced like a webapp!
- */
 export function ServiceWorkerRegistrar() {
   const [updatingVersion, setUpdatingVersion] = useState<string | null>(null);
   const triggeringRef = useRef(false);
 
   const triggerSeamlessSync = useCallback((nextVersion: string) => {
-    if (triggeringRef.current) return;
-    if (typeof window === 'undefined') return;
-
-    // Guard against reload loops on the same build version
+    if (triggeringRef.current || typeof window === 'undefined') return;
     try {
-      if (window.sessionStorage.getItem(RELOAD_GUARD_KEY) === nextVersion) {
-        return;
-      }
+      if (window.sessionStorage.getItem(RELOAD_GUARD_KEY) === nextVersion) return;
       window.sessionStorage.setItem(RELOAD_GUARD_KEY, nextVersion);
     } catch {
-      // Ignore storage restrictions
+      // Ignore
     }
 
     triggeringRef.current = true;
     setUpdatingVersion(nextVersion);
 
-    // Clear stale SW caches and request waiting worker to take control
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
         .getRegistration()
@@ -48,7 +35,7 @@ export function ServiceWorkerRegistrar() {
 
     window.setTimeout(() => {
       window.location.reload();
-    }, 2200);
+    }, 2000);
   }, []);
 
   const checkLiveBuildVersion = useCallback(async () => {
@@ -65,7 +52,7 @@ export function ServiceWorkerRegistrar() {
         triggerSeamlessSync(remoteVersion);
       }
     } catch {
-      // Offline or transient network error — keep running smoothly
+      // Offline
     }
   }, [triggerSeamlessSync]);
 
@@ -76,9 +63,7 @@ export function ServiceWorkerRegistrar() {
     let hasInitialController = Boolean(navigator.serviceWorker?.controller);
 
     const handleControllerChange = () => {
-      if (hasInitialController) {
-        triggerSeamlessSync(`sw-${Date.now()}`);
-      }
+      if (hasInitialController) triggerSeamlessSync(`sw-${Date.now()}`);
       hasInitialController = true;
     };
 
@@ -101,39 +86,25 @@ export function ServiceWorkerRegistrar() {
         .catch(() => undefined);
     }
 
-    const handleVisibility = () => {
+    const handleWake = () => {
       if (document.visibilityState === 'visible') {
         void swRegistration?.update().catch(() => undefined);
         void checkLiveBuildVersion();
       }
     };
 
-    const handleOnline = () => {
-      void swRegistration?.update().catch(() => undefined);
-      void checkLiveBuildVersion();
-    };
-
-    // Initial check after hydration settles
-    const initialTimer = window.setTimeout(() => {
-      void checkLiveBuildVersion();
-    }, 4000);
-
-    // Periodic check every 5 minutes for long-lived installed apps
+    const initialTimer = window.setTimeout(() => void checkLiveBuildVersion(), 4000);
     const pollInterval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void swRegistration?.update().catch(() => undefined);
-        void checkLiveBuildVersion();
-      }
+      if (document.visibilityState === 'visible') void checkLiveBuildVersion();
     }, 5 * 60 * 1000);
 
-    document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('online', handleOnline);
-
+    document.addEventListener('visibilitychange', handleWake);
+    window.addEventListener('online', handleWake);
     return () => {
       window.clearTimeout(initialTimer);
       window.clearInterval(pollInterval);
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleWake);
+      window.removeEventListener('online', handleWake);
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
       }
@@ -144,16 +115,16 @@ export function ServiceWorkerRegistrar() {
 
   return (
     <div className="fixed inset-x-3 top-3 z-[100] mx-auto max-w-md">
-      <div className="glass-panel rounded-[24px] p-3">
-        <div className="mb-2 flex items-center gap-2 text-xs font-extrabold text-slate-900">
-          <RefreshCw className="h-4 w-4 animate-spin text-luminous-violet" />
-          Phát hiện phiên bản Trạm Dân Sinh mới!
+      <div className="bento-shell rounded-[22px] p-3">
+        <div className="mb-2 flex items-center gap-2 text-xs font-bold text-slate-900">
+          <RefreshCw className="h-4 w-4 animate-spin text-fintech-cobalt" />
+          Có bản nâng cấp Trạm Dân Sinh mới!
         </div>
         <CountdownProgressBar
           active
           variant="compact"
-          estimatedMs={2200}
-          label="Tự động cập nhật đồng bộ App..."
+          estimatedMs={2000}
+          label="Tự động đồng bộ phiên bản mới..."
         />
       </div>
     </div>

@@ -12,7 +12,7 @@ declare global {
         options: {
           sitekey: string;
           theme?: 'light' | 'dark' | 'auto';
-          size?: 'normal' | 'compact' | 'flexible';
+          size?: 'normal' | 'compact' | 'flexible' | 'invisible';
           callback: (token: string) => void;
           'error-callback'?: () => void;
           'expired-callback'?: () => void;
@@ -29,7 +29,7 @@ interface TurnstileChallengeProps {
   compactLabel?: string;
 }
 
-const SCRIPT_ID = 'tramds-v2-turnstile-script';
+const SCRIPT_ID = 'tramds-v3-turnstile-script';
 
 function loadTurnstileScript(): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -57,7 +57,7 @@ function loadTurnstileScript(): Promise<void> {
 export function TurnstileChallenge({
   onToken,
   onError,
-  compactLabel = 'Đang xác thực bảo vệ chống bot Cloudflare Turnstile...',
+  compactLabel = 'Đang xác thực ngầm Cloudflare Turnstile...',
 }: TurnstileChallengeProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [loading, setLoading] = useState(true);
@@ -68,7 +68,6 @@ export function TurnstileChallenge({
       onToken(`dev-turnstile-${Date.now()}`);
       return;
     }
-
     let cancelled = false;
     let widgetId: string | null = null;
 
@@ -84,7 +83,7 @@ export function TurnstileChallenge({
             if (!cancelled) onToken(token);
           },
           'error-callback': () => {
-            if (!cancelled) onError?.('Xác thực Cloudflare gặp lỗi, vui lòng thử lại.');
+            if (!cancelled) onError?.('Xác thực chống bot gặp lỗi, vui lòng thử lại.');
           },
           'expired-callback': () => {
             if (!cancelled) onError?.('Phiên xác thực hết hạn, vui lòng thử lại.');
@@ -113,17 +112,12 @@ export function TurnstileChallenge({
   if (!siteKey) return null;
 
   return (
-    <div className="glass-card mt-3 rounded-2xl p-3">
+    <div className="bento-card mt-2 rounded-2xl p-3">
       {loading ? (
-        <CountdownProgressBar
-          active
-          variant="compact"
-          estimatedMs={1800}
-          label={compactLabel}
-        />
+        <CountdownProgressBar active variant="compact" estimatedMs={1500} label={compactLabel} />
       ) : (
-        <div className="mb-2 flex items-center gap-1.5 text-[11px] font-extrabold text-teal-800">
-          <ShieldCheck className="h-3.5 w-3.5 text-teal-600" />
+        <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+          <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
           {compactLabel}
         </div>
       )}

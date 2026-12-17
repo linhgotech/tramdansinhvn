@@ -1,0 +1,54 @@
+name: V3.0 CI — Zero-Trust, RAM Guard, Typecheck, Tests & Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify-v3:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Render Free RAM Guard (Zero Puppeteer/Playwright/Sharp in apps/api)
+        run: |
+          if grep -iE '"(puppeteer|playwright|selenium|sharp)"' apps/api/package.json; then
+            echo "ERROR: Heavy RAM library detected in apps/api/package.json"
+            exit 1
+          fi
+
+      - name: Zero-Trust Frontend Secret Guard
+        run: |
+          if grep -rnE "SUPABASE_SERVICE_ROLE_KEY|GEMINI_API_KEY|PHONE_ENCRYPTION_KEY|CRON_SECRET" apps/web/src; then
+            echo "ERROR: Server secret referenced inside apps/web/src"
+            exit 1
+          fi
+
+      - name: Database Prefix Guard (100% tramds_ tables in 001_tramds_core_schema.sql)
+        run: |
+          if grep -iE "CREATE TABLE IF NOT EXISTS public\." supabase/migrations/001_tramds_core_schema.sql | grep -v "public\.tramds_"; then
+            echo "ERROR: Found table missing tramds_ prefix"
+            exit 1
+          fi
+
+      - name: Typecheck Monorepo
+        run: npm run typecheck
+
+      - name: Unit & Integration Tests (Shared + Fastify V3.0 Atomic Lock)
+        run: npm run test:unit
+
+      - name: Lint API & Web
+        run: npm run lint
+
+      - name: Production Build (Shared + API + Web)
+        run: npm run build

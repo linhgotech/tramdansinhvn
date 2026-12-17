@@ -1,247 +1,262 @@
 import type {
-  AdminParseImportInput,
-  AdminProfileRecord,
-  AdminPromoteCandidateInput,
-  AdminUpdateCandidateInput,
-  AdminUpdateStationAnchorInput,
-  CreateStationClaimInput,
-  CreateStationReviewInput,
-  DemandGapHotspotRecord,
-  RevealPhoneResponse,
-  RootAdminUpsertProfileInput,
-  SourceCandidateRecord,
-  StationCategoryId,
-  StationPublicRecord,
-  VoiceResolveInput,
-  VoiceResolveResponse,
+  AcceptBidRevealResponse,
+  AdminBentoDashboardPayload,
+  AdminResolveDisputeRequest,
+  AdminUpsertPriceShieldRequest,
+  AdminVerifyProviderRequest,
+  DemandGapRecord,
+  DispatchBidRecord,
+  DispatchCategoryId,
+  DispatchRecord,
+  PriceShieldRecord,
+  ProviderPublicRecord,
+  RegisterMicroProRequest,
+  SecurityDisputeRecord,
+  SubmitBidRequest,
+  SubmitDispatchReview,
 } from '@tram-dan-sinh/shared';
 import { getOrCreateDeviceHash } from './device';
-import { FALLBACK_STATIONS } from './fallback-data';
 
 function resolveApiBase(): string {
   const raw = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000')
     .trim()
     .replace(/^['"]+|['"]+$/g, '')
     .trim();
-  if (!raw) return 'http://localhost:4000';
-  const candidate =
-    raw.startsWith('http://') || raw.startsWith('https://') ? raw : `https://${raw}`;
-  return candidate.replace(/\/$/, '');
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString().replace(/\/+$/, '');
+    }
+  } catch {
+    // Fallback
+  }
+  return 'http://localhost:4000';
 }
 
 const API_BASE = resolveApiBase();
 
-async function requestApi<T>(
+async function requestJson<T>(
   path: string,
-  init?: RequestInit & { adminToken?: string },
+  options: RequestInit & { adminToken?: string } = {},
 ): Promise<T> {
-  const headers: Record<string, string> = {
+  const { adminToken, headers, ...rest } = options;
+  const deviceHash = getOrCreateDeviceHash();
+
+  const mergedHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
-    'x-device-hash': getOrCreateDeviceHash(),
-    ...(init?.headers as Record<string, string> | undefined),
+    'x-device-hash': deviceHash,
+    ...(headers as Record<string, string> | undefined),
   };
 
-  if (init?.adminToken) {
-    if (init.adminToken.startsWith('apikey:')) {
-      headers['x-admin-api-key'] = init.adminToken.slice(7);
+  if (adminToken) {
+    if (adminToken.startsWith('apikey:')) {
+      mergedHeaders['x-admin-api-key'] = adminToken.slice(7).trim();
     } else {
-      headers.Authorization = `Bearer ${init.adminToken}`;
+      mergedHeaders.Authorization = `Bearer ${adminToken}`;
     }
   }
 
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
-  const body = (await res.json().catch(() => ({}))) as {
-    data?: T;
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...rest,
+    headers: mergedHeaders,
+    cache: 'no-store',
+  });
+
+  const data = (await res.json().catch(() => ({}))) as {
     error?: { message?: string };
-  };
+  } & T;
 
   if (!res.ok) {
-    throw new Error(body.error?.message ?? `Lỗi kết nối máy chủ (${res.status})`);
+    throw new Error(data.error?.message ?? `Yêu cầu thất bại (HTTP ${res.status}).`);
   }
-  return body.data as T;
+  return data;
 }
 
-export async function postVoiceResolve(
-  input: Omit<VoiceResolveInput, 'deviceHash'>,
-): Promise<VoiceResolveResponse> {
-  return requestApi<VoiceResolveResponse>('/api/v1/voice/resolve', {
-    method: 'POST',
-    body: JSON.stringify({ ...input, deviceHash: getOrCreateDeviceHash() }),
-  });
-}
+/* ---------------- Citizen Reverse Voice-Dispatch APIs ---------------- */
 
-export async function fetchNearbyStations(params: {
+export async function postVoiceDispatch(payload: {
+  inputMode: 'voice_opus' | 'text' | 'quick_chip';
+  audioBase64?: string;
+  audioMimeType?: string;
+  textQuery?: string;
+  quickCategory?: DispatchCategoryId;
   lat: number;
   lng: number;
-  category?: StationCategoryId;
-  maxRadiusMeters?: number;
-}): Promise<StationPublicRecord[]> {
-  try {
-    const qs = new URLSearchParams({
-      lat: String(params.lat),
-      lng: String(params.lng),
-      maxRadiusMeters: String(params.maxRadiusMeters ?? 6000),
-    });
-    if (params.category) qs.set('category', params.category);
-    return await requestApi<StationPublicRecord[]>(`/api/v1/stations/nearby?${qs}`);
-  } catch {
-    return params.category
-      ? FALLBACK_STATIONS.filter((s) => s.category === params.category)
-      : FALLBACK_STATIONS;
-  }
-}
-
-export async function postRevealStationPhone(
-  stationId: string,
-  params: { turnstileToken: string; callerLat?: number; callerLng?: number },
-): Promise<RevealPhoneResponse> {
-  return requestApi<RevealPhoneResponse>(`/api/v1/stations/${stationId}/reveal-phone`, {
+  provinceCode?: string;
+  preferredProviderId?: string;
+  turnstileToken?: string;
+}): Promise<{
+  dispatch: DispatchRecord;
+  waveProviders: ProviderPublicRecord[];
+  recalledPreviousProvider: boolean;
+}> {
+  return requestJson('/api/v3/dispatches/voice', {
     method: 'POST',
     body: JSON.stringify({
+      ...payload,
+      provinceCode: payload.provinceCode ?? 'CT',
       deviceHash: getOrCreateDeviceHash(),
-      turnstileToken: params.turnstileToken,
-      callerLat: params.callerLat,
-      callerLng: params.callerLng,
     }),
   });
 }
 
-export async function postStationReview(
-  stationId: string,
-  input: Omit<CreateStationReviewInput, 'deviceHash'>,
-): Promise<{ newTrustScore: number; newMonitoringTier: string }> {
-  return requestApi(`/api/v1/stations/${stationId}/reviews`, {
-    method: 'POST',
-    body: JSON.stringify({ ...input, deviceHash: getOrCreateDeviceHash() }),
-  });
+export async function getDispatchSession(dispatchId: string): Promise<DispatchRecord> {
+  const res = await requestJson<{ dispatch: DispatchRecord }>(`/api/v3/dispatches/${dispatchId}`);
+  return res.dispatch;
 }
 
-export async function postStationClaim(
-  stationId: string,
-  input: Omit<CreateStationClaimInput, 'deviceHash'>,
-): Promise<{ id: string; message: string }> {
-  return requestApi(`/api/v1/stations/${stationId}/claim`, {
-    method: 'POST',
-    body: JSON.stringify({ ...input, deviceHash: getOrCreateDeviceHash() }),
-  });
-}
-
-export async function patchPartnerOnDuty(
-  stationId: string,
-  isOnDuty: boolean,
-): Promise<{ stationId: string; isOnDuty: boolean; updatedAt: string }> {
-  return requestApi(`/api/v1/partner/stations/${stationId}/on-duty`, {
-    method: 'PATCH',
-    body: JSON.stringify({ isOnDuty }),
-  });
-}
-
-// ---- Admin & Root Admin Portal API Helpers ----
-export async function adminFetchSources(
-  adminToken: string,
-  status = 'all',
-): Promise<SourceCandidateRecord[]> {
-  return requestApi(`/api/v1/admin/sources?status=${encodeURIComponent(status)}`, { adminToken });
-}
-
-export async function adminParseQuickImport(
-  adminToken: string,
-  input: AdminParseImportInput,
-): Promise<SourceCandidateRecord> {
-  return requestApi('/api/v1/admin/sources/parse-import', {
-    method: 'POST',
-    adminToken,
-    body: JSON.stringify(input),
-  });
-}
-
-export async function adminUpdateSourceStatus(
-  adminToken: string,
-  candidateId: string,
-  input: AdminUpdateCandidateInput,
-): Promise<SourceCandidateRecord> {
-  return requestApi(`/api/v1/admin/sources/${candidateId}`, {
-    method: 'PATCH',
-    adminToken,
-    body: JSON.stringify(input),
-  });
-}
-
-export async function adminPromoteSource(
-  adminToken: string,
-  candidateId: string,
-  input: AdminPromoteCandidateInput,
-): Promise<StationPublicRecord> {
-  return requestApi(`/api/v1/admin/sources/${candidateId}/promote`, {
-    method: 'POST',
-    adminToken,
-    body: JSON.stringify(input),
-  });
-}
-
-export async function adminFetchStations(adminToken: string): Promise<StationPublicRecord[]> {
-  return requestApi('/api/v1/admin/stations', { adminToken });
-}
-
-export async function adminUpdateStationAnchor(
-  adminToken: string,
-  stationId: string,
-  input: AdminUpdateStationAnchorInput,
-): Promise<StationPublicRecord> {
-  return requestApi(`/api/v1/admin/stations/${stationId}/anchor`, {
-    method: 'PATCH',
-    adminToken,
-    body: JSON.stringify(input),
-  });
-}
-
-export async function adminFetchDemandGaps(
-  adminToken: string,
-): Promise<DemandGapHotspotRecord[]> {
-  return requestApi('/api/v1/admin/demand-gaps', { adminToken });
-}
-
-export async function adminCreateDemandGapTask(
-  adminToken: string,
-  input: {
-    category: StationCategoryId;
-    provinceSlug: string;
-    wardName: string;
-    lat: number;
-    lng: number;
-    note: string;
-  },
-): Promise<SourceCandidateRecord> {
-  return requestApi('/api/v1/admin/demand-gaps/create-task', {
-    method: 'POST',
-    adminToken,
-    body: JSON.stringify(input),
-  });
-}
-
-export async function adminFetchTelemetry(adminToken: string): Promise<{
-  totalStations: number;
-  tier1Stations: number;
-  tier2Stations: number;
-  hotMonitoringCount: number;
-  pendingCandidatesCount: number;
-  openUnmetDemandsCount: number;
-  pendingClaimsCount: number;
+export async function postExpandWave(
+  dispatchId: string,
+  forceFallback = false,
+): Promise<{
+  dispatch: DispatchRecord;
+  notifiedProviders: ProviderPublicRecord[];
+  fallbackProviders: ProviderPublicRecord[];
+  demandGapLogged: boolean;
 }> {
-  return requestApi('/api/v1/admin/telemetry', { adminToken });
+  return requestJson(`/api/v3/dispatches/${dispatchId}/expand-wave`, {
+    method: 'POST',
+    body: JSON.stringify({
+      deviceHash: getOrCreateDeviceHash(),
+      forceFallback,
+    }),
+  });
 }
 
-export async function rootFetchAdminProfiles(adminToken: string): Promise<AdminProfileRecord[]> {
-  return requestApi('/api/v1/admin/root/profiles', { adminToken });
+export async function postAcceptBid(
+  dispatchId: string,
+  bidId: string,
+  turnstileToken?: string,
+): Promise<AcceptBidRevealResponse> {
+  return requestJson(`/api/v3/dispatches/${dispatchId}/accept`, {
+    method: 'POST',
+    body: JSON.stringify({
+      bidId,
+      deviceHash: getOrCreateDeviceHash(),
+      turnstileToken,
+    }),
+  });
 }
 
-export async function rootUpsertAdminProfile(
+export async function postDispatchReview(
+  dispatchId: string,
+  payload: Omit<SubmitDispatchReview, 'deviceHash'>,
+): Promise<{
+  newTrustScore: number;
+  newAcceptanceRate: number;
+  newMedianEta: number;
+  disputeOpened: boolean;
+}> {
+  return requestJson(`/api/v3/dispatches/${dispatchId}/review`, {
+    method: 'POST',
+    body: JSON.stringify({
+      ...payload,
+      deviceHash: getOrCreateDeviceHash(),
+    }),
+  });
+}
+
+/* ---------------- Partner & Micro-Pro Hub APIs ---------------- */
+
+export async function fetchPartnerProviders(provinceCode?: string): Promise<ProviderPublicRecord[]> {
+  const q = provinceCode ? `?provinceCode=${encodeURIComponent(provinceCode)}` : '';
+  const res = await requestJson<{ providers: ProviderPublicRecord[] }>(`/api/v3/partner/providers${q}`);
+  return res.providers;
+}
+
+export async function fetchLiveWaves(provinceCode?: string): Promise<DispatchRecord[]> {
+  const q = provinceCode ? `?provinceCode=${encodeURIComponent(provinceCode)}` : '';
+  const res = await requestJson<{ dispatches: DispatchRecord[] }>(`/api/v3/partner/live-waves${q}`);
+  return res.dispatches;
+}
+
+export async function patchPartnerDuty(payload: {
+  providerId: string;
+  isOnDuty: boolean;
+  lat?: number;
+  lng?: number;
+}): Promise<ProviderPublicRecord> {
+  const res = await requestJson<{ provider: ProviderPublicRecord }>('/api/v3/partner/duty', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return res.provider;
+}
+
+export async function postPartnerBid(
+  dispatchId: string,
+  payload: SubmitBidRequest,
+): Promise<DispatchBidRecord> {
+  const res = await requestJson<{ bid: DispatchBidRecord }>(`/api/v3/dispatches/${dispatchId}/bids`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return res.bid;
+}
+
+export async function postRegisterMicroPro(
+  payload: RegisterMicroProRequest,
+): Promise<{ provider: ProviderPublicRecord; message: string }> {
+  return requestJson('/api/v3/partner/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+/* ---------------- Admin Fintech Bento Control Center APIs ---------------- */
+
+export async function fetchAdminBentoDashboard(
   adminToken: string,
-  input: RootAdminUpsertProfileInput,
-): Promise<AdminProfileRecord> {
-  return requestApi('/api/v1/admin/root/profiles', {
+): Promise<{
+  actor: { email: string; role: string; assignedProvinceCodes: string[] };
+  dashboard: AdminBentoDashboardPayload;
+}> {
+  return requestJson('/api/v3/admin/dashboard', { adminToken });
+}
+
+export async function adminVerifyProvider(
+  adminToken: string,
+  providerId: string,
+  payload: AdminVerifyProviderRequest,
+): Promise<ProviderPublicRecord> {
+  const res = await requestJson<{ provider: ProviderPublicRecord }>(
+    `/api/v3/admin/providers/${providerId}/verify`,
+    { method: 'PATCH', adminToken, body: JSON.stringify(payload) },
+  );
+  return res.provider;
+}
+
+export async function adminUpsertPriceShield(
+  adminToken: string,
+  payload: AdminUpsertPriceShieldRequest,
+): Promise<PriceShieldRecord> {
+  const res = await requestJson<{ priceShield: PriceShieldRecord }>('/api/v3/admin/price-shields', {
     method: 'POST',
     adminToken,
-    body: JSON.stringify(input),
+    body: JSON.stringify(payload),
   });
+  return res.priceShield;
+}
+
+export async function adminUpdateDispute(
+  adminToken: string,
+  disputeId: string,
+  payload: AdminResolveDisputeRequest,
+): Promise<SecurityDisputeRecord> {
+  const res = await requestJson<{ dispute: SecurityDisputeRecord }>(
+    `/api/v3/admin/disputes/${disputeId}`,
+    { method: 'PATCH', adminToken, body: JSON.stringify(payload) },
+  );
+  return res.dispute;
+}
+
+export async function adminResolveDemandGap(
+  adminToken: string,
+  gapId: string,
+): Promise<DemandGapRecord> {
+  const res = await requestJson<{ demandGap: DemandGapRecord }>(
+    `/api/v3/admin/demand-gaps/${gapId}/resolve`,
+    { method: 'PATCH', adminToken },
+  );
+  return res.demandGap;
 }

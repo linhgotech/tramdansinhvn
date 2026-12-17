@@ -7,6 +7,7 @@ import { blobToBase64 } from '@/lib/device';
 
 interface VoiceRecorderButtonProps {
   disabled?: boolean;
+  size?: 'hero' | 'compact';
   onRecorded: (payload: {
     audioBase64: string;
     mimeType: string;
@@ -16,13 +17,9 @@ interface VoiceRecorderButtonProps {
   onError: (message: string) => void;
 }
 
-/**
- * 1-Button Push-to-Talk Luminous Voice Orb with Client-side VAD (Web Audio API RMS)
- * - Captures low-bitrate audio/webm;codecs=opus (5-8s ~ 25-45KB)
- * - Blocks empty/silent recordings & auto-bot triggers BEFORE calling Render/Gemini Flash
- */
 export function VoiceRecorderButton({
   disabled = false,
+  size = 'hero',
   onRecorded,
   onError,
 }: VoiceRecorderButtonProps) {
@@ -69,7 +66,7 @@ export function VoiceRecorderButton({
   const startRecording = async () => {
     if (disabled || processing || recording) return;
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      onError('Trình duyệt không hỗ trợ ghi âm Micro — hãy gõ nhanh vào ô văn bản bên cạnh.');
+      onError('Trình duyệt không hỗ trợ Micro — hãy bấm chọn 1 trong 4 nhu cầu hoặc gõ bên dưới.');
       return;
     }
 
@@ -113,9 +110,7 @@ export function VoiceRecorderButton({
         lastSampleTsRef.current = now;
 
         if (rms > peakRmsRef.current) peakRmsRef.current = rms;
-        if (rms >= VOICE_AUDIO_LIMITS.VAD_RMS_THRESHOLD) {
-          speechMsRef.current += dt;
-        }
+        if (rms >= VOICE_AUDIO_LIMITS.VAD_RMS_THRESHOLD) speechMsRef.current += dt;
         setRmsLevel(Math.min(1, rms * 10));
         rafRef.current = requestAnimationFrame(sampleVad);
       };
@@ -149,7 +144,7 @@ export function VoiceRecorderButton({
           speechMs < 200
         ) {
           onError(
-            'Chưa nghe thấy giọng nói rõ ràng (VAD lọc tạp âm/im lặng). Hãy chạm Micro và nói rõ hơn hoặc gõ vào ô chữ bên dưới.',
+            'Chưa nghe thấy giọng nói rõ (VAD lọc khoảng lặng). Hãy chạm Micro nói to hơn hoặc bấm nút nhanh.',
           );
           return;
         }
@@ -170,7 +165,7 @@ export function VoiceRecorderButton({
             durationMs,
           });
         } catch (err) {
-          onError(err instanceof Error ? err.message : 'Lỗi đóng gói đoạn ghi âm.');
+          onError(err instanceof Error ? err.message : 'Lỗi nén âm thanh Opus.');
         } finally {
           setProcessing(false);
         }
@@ -183,72 +178,75 @@ export function VoiceRecorderButton({
       timerRef.current = window.setInterval(() => {
         const elapsed = Date.now() - startTimeRef.current;
         setElapsedMs(elapsed);
-        if (elapsed >= VOICE_AUDIO_LIMITS.MAX_DURATION_MS) {
-          stopRecording();
-        }
+        if (elapsed >= VOICE_AUDIO_LIMITS.MAX_DURATION_MS) stopRecording();
       }, 150);
     } catch {
       cleanupMedia();
-      onError(
-        'Chưa được cấp quyền Micro. Hãy cho phép Micro hoặc gõ nhu cầu trực tiếp vào ô chữ bên dưới.',
-      );
+      onError('Chưa cấp quyền Micro. Vui lòng cho phép Micro hoặc gõ nhanh nhu cầu bên dưới.');
     }
   };
 
+  const isHero = size === 'hero';
+
   return (
-    <div className="flex items-center gap-3">
+    <div className={`flex flex-col items-center ${isHero ? 'gap-3' : 'gap-2'}`}>
       <div className="relative flex items-center justify-center">
-        {recording && (
-          <span className="animate-pulse-ring pointer-events-none absolute inset-[-8px] rounded-full bg-pink-400/35" />
+        {(recording || isHero) && (
+          <span
+            className={`pointer-events-none absolute rounded-full ${
+              recording
+                ? 'animate-radar-pulse inset-[-14px] bg-rose-500/25'
+                : 'inset-[-10px] border border-blue-200/80 bg-blue-50/40'
+            }`}
+          />
         )}
         <button
           type="button"
           data-testid="voice-ptt-button"
           disabled={disabled || processing}
           onClick={() => (recording ? stopRecording() : void startRecording())}
-          aria-label={recording ? 'Dừng ghi âm và tìm Trạm' : 'Bấm để nói nhu cầu dân sinh'}
-          className={`relative flex h-16 w-16 items-center justify-center rounded-full transition active:scale-95 disabled:opacity-60 sm:h-[68px] sm:w-[68px] ${
-            recording ? 'btn-luminous-rose' : 'btn-luminous-violet'
-          }`}
+          aria-label={recording ? 'Dừng nói và phát sóng tới thợ gần nhất' : 'Chạm để nói nhu cầu'}
+          className={`relative flex items-center justify-center rounded-full transition active:scale-95 disabled:opacity-55 ${
+            isHero ? 'h-24 w-24 sm:h-28 sm:w-28' : 'h-16 w-16'
+          } ${recording ? 'btn-coral' : 'btn-cobalt'}`}
         >
           {processing ? (
-            <Loader2 className="h-7 w-7 animate-spin" />
+            <Loader2 className={isHero ? 'h-10 w-10 animate-spin' : 'h-7 w-7 animate-spin'} />
           ) : recording ? (
-            <Square className="h-6 w-6 fill-white" />
+            <Square className={isHero ? 'h-9 w-9 fill-white' : 'h-6 w-6 fill-white'} />
           ) : (
-            <Mic className="h-7 w-7" />
+            <Mic className={isHero ? 'h-11 w-11' : 'h-7 w-7'} />
           )}
         </button>
       </div>
 
-      {/* Live Web Audio VAD Spectrum & Status */}
-      <div className="min-w-0">
+      <div className="flex min-h-[24px] flex-col items-center text-center">
         {recording ? (
           <div className="flex items-center gap-1.5">
             <div className="flex h-5 items-center gap-1">
-              {[0.45, 0.75, 1, 0.8, 0.5].map((mult, idx) => (
+              {[0.4, 0.75, 1, 0.8, 0.45].map((mult, idx) => (
                 <span
                   key={idx}
-                  className="w-1.5 rounded-full bg-gradient-to-t from-luminous-violet to-luminous-rose transition-all duration-75"
+                  className="w-1.5 rounded-full bg-rose-500 transition-all duration-75"
                   style={{
-                    height: `${Math.max(5, Math.min(20, Math.round(rmsLevel * 20 * mult + 4)))}px`,
+                    height: `${Math.max(5, Math.min(22, Math.round(rmsLevel * 22 * mult + 4)))}px`,
                   }}
                 />
               ))}
             </div>
-            <span className="text-xs font-extrabold tabular-nums text-pink-600">
-              Đang nghe {(elapsedMs / 1000).toFixed(1)}s — Chạm để gửi
+            <span className="text-sm font-extrabold tabular-nums text-rose-600">
+              Đang nghe {(elapsedMs / 1000).toFixed(1)}s — Chạm để phát sóng
             </span>
           </div>
         ) : (
-          <div>
-            <div className="text-xs font-extrabold text-slate-900">
-              {processing ? 'Đang gửi Gemini Flash...' : 'Chạm Micro để nói nhu cầu'}
-            </div>
-            <div className="text-[11px] font-medium text-slate-500">
-              Hiểu giọng Bắc – Trung – Nam • Lọc tạp âm VAD
-            </div>
-          </div>
+          <>
+            <span className="text-sm font-extrabold text-slate-950">
+              {processing ? 'Đang gửi Gemini Flash phân tích...' : 'Chạm Micro và nói tự nhiên'}
+            </span>
+            <span className="text-xs font-medium text-slate-500">
+              VD: &ldquo;Xe bể bánh đường 3/2&rdquo; hoặc &ldquo;Gọi lại anh thợ hôm trước&rdquo;
+            </span>
+          </>
         )}
       </div>
     </div>

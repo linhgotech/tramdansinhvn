@@ -1,339 +1,345 @@
 import { z } from 'zod';
 import {
-  STATION_CATEGORY_IDS,
-  type ClarificationQuestion,
-  type StationCategoryId,
+  DISPATCH_CATEGORY_IDS,
+  VOICE_AUDIO_LIMITS,
+  type DispatchCategoryId,
 } from '../constants/categories.js';
-import { VIETNAM_GEO_BOUNDS } from '../constants/provinces.js';
-import type {
-  AnchorMode,
-  MonitoringTier,
-  ReviewReportReason,
-  StationStatus,
-  StationTier,
-  UrgencyLevel,
-} from '../algorithms/trust-and-matching.js';
 
-export const VietnamLatSchema = z
-  .number()
-  .min(VIETNAM_GEO_BOUNDS.minLat, 'Vĩ độ nằm ngoài lãnh thổ Việt Nam')
-  .max(VIETNAM_GEO_BOUNDS.maxLat, 'Vĩ độ nằm ngoài lãnh thổ Việt Nam');
+export const UserRoleSchema = z.enum(['citizen', 'provider', 'local_admin', 'root_admin']);
+export type UserRole = z.infer<typeof UserRoleSchema>;
 
-export const VietnamLngSchema = z
-  .number()
-  .min(VIETNAM_GEO_BOUNDS.minLng, 'Kinh độ nằm ngoài lãnh thổ Việt Nam')
-  .max(VIETNAM_GEO_BOUNDS.maxLng, 'Kinh độ nằm ngoài lãnh thổ Việt Nam');
+export const ProviderTypeSchema = z.enum(['fixed_anchor', 'micro_pro']);
+export type ProviderType = z.infer<typeof ProviderTypeSchema>;
 
-export const DeviceHashSchema = z
-  .string()
-  .trim()
-  .min(16, 'Mã thiết bị không hợp lệ')
-  .max(128)
-  .regex(/^[a-zA-Z0-9_-]+$/, 'Mã thiết bị chứa ký tự không hợp lệ');
+export const DispatchUrgencySchema = z.enum(['normal', 'urgent', 'emergency']);
+export type DispatchUrgency = z.infer<typeof DispatchUrgencySchema>;
 
-export const StationCategorySchema = z.enum(STATION_CATEGORY_IDS);
-export const StationTierSchema = z.enum(['verified_anchor', 'community_listed']);
-export const StationStatusSchema = z.enum(['active', 'monitoring', 'suspended']);
-export const MonitoringTierSchema = z.enum(['hot', 'stable', 'cold']);
-export const AnchorModeSchema = z.enum(['fixed', 'on_duty_enabled']);
-export const UrgencySchema = z.enum(['normal', 'urgent', 'emergency']);
-export const ReviewReportReasonSchema = z.enum([
-  'none',
-  'overcharging',
-  'unreachable',
-  'scam',
-  'rude',
+export const DispatchStatusSchema = z.enum([
+  'draft',
+  'broadcasting_wave_1',
+  'broadcasting_wave_2',
+  'matched',
+  'in_progress',
+  'completed',
+  'fallback',
+  'expired',
+  'cancelled',
 ]);
-export const SourceCandidateStatusSchema = z.enum([
-  'pending',
-  'watching',
-  'contacted',
-  'approved',
-  'rejected',
-]);
-export const AdminRoleSchema = z.enum(['root_admin', 'local_admin']);
+export type DispatchStatus = z.infer<typeof DispatchStatusSchema>;
 
-export const VietnamesePhoneSchema = z
-  .string()
-  .trim()
-  .regex(/^(0|\+84)[0-9]{8,10}$/, 'Số điện thoại Việt Nam không hợp lệ');
+export const BidStatusSchema = z.enum(['pending', 'accepted', 'rejected', 'expired']);
+export type BidStatus = z.infer<typeof BidStatusSchema>;
 
-// ---- 1. Voice-First 1-Shot Resolution & Matching ----
-export const VoiceResolveSchema = z
+export const DisputeTypeSchema = z.enum(['bot_block', 'price_dispute', 'spam_report']);
+export type DisputeType = z.infer<typeof DisputeTypeSchema>;
+
+export const DisputeStatusSchema = z.enum(['open', 'investigating', 'resolved']);
+export type DisputeStatus = z.infer<typeof DisputeStatusSchema>;
+
+export const DispatchCategorySchema = z.enum(DISPATCH_CATEGORY_IDS);
+
+export const GeoPointSchema = z.object({
+  lat: z.number().min(8.18).max(23.4),
+  lng: z.number().min(102.14).max(109.5),
+});
+
+/* ---------------- Voice Dispatch Request / Response ---------------- */
+
+export const VoiceDispatchRequestSchema = z
   .object({
     inputMode: z.enum(['voice_opus', 'text', 'quick_chip']).default('text'),
-    audioBase64: z.string().max(700_000).optional(), // <= 500KB binary encoded in base64
-    audioMimeType: z.string().max(64).optional().default('audio/webm;codecs=opus'),
+    audioBase64: z.string().max(700_000).optional(),
+    audioMimeType: z
+      .enum(['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'])
+      .optional(),
     textQuery: z.string().trim().max(400).optional(),
-    quickCategory: StationCategorySchema.optional(),
-    lat: VietnamLatSchema,
-    lng: VietnamLngSchema,
-    maxRadiusMeters: z.number().int().min(500).max(20_000).optional().default(5_000),
-    confirmedSlots: z.record(z.string().max(40), z.string().max(120)).optional().default({}),
-    callerPhoneConfirm: z.string().trim().max(20).optional(),
-    skipClarification: z.boolean().optional().default(false),
-    deviceHash: DeviceHashSchema,
-    turnstileToken: z.string().trim().max(2048).optional().default(''),
+    quickCategory: DispatchCategorySchema.optional(),
+    lat: z.number().min(8.18).max(23.4),
+    lng: z.number().min(102.14).max(109.5),
+    provinceCode: z.string().trim().min(2).max(12).default('CT'),
+    deviceHash: z.string().trim().min(8).max(128),
+    preferredProviderId: z.string().uuid().optional(),
+    turnstileToken: z.string().trim().min(1).max(2048).optional(),
   })
-  .refine(
-    (d) => Boolean(d.audioBase64 || (d.textQuery && d.textQuery.length >= 2) || d.quickCategory),
-    { message: 'Cần cung cấp ghi âm giọng nói, văn bản tìm kiếm hoặc chọn nhóm dịch vụ.' },
-  );
+  .superRefine((val, ctx) => {
+    if (val.inputMode === 'voice_opus') {
+      if (!val.audioBase64 || val.audioBase64.length < 100) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Đoạn ghi âm quá ngắn hoặc không có tiếng nói (VAD).',
+          path: ['audioBase64'],
+        });
+      } else {
+        const estimatedBytes = Math.ceil((val.audioBase64.length * 3) / 4);
+        if (estimatedBytes > VOICE_AUDIO_LIMITS.MAX_AUDIO_BYTES) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'File âm thanh vượt giới hạn 500KB.',
+            path: ['audioBase64'],
+          });
+        }
+      }
+    } else if (val.inputMode === 'text' && (!val.textQuery || val.textQuery.length < 2)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Vui lòng mô tả ngắn gọn sự cố hoặc chọn nút nhanh.',
+        path: ['textQuery'],
+      });
+    } else if (val.inputMode === 'quick_chip' && !val.quickCategory) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Thiếu nhóm nhu cầu khẩn cấp.',
+        path: ['quickCategory'],
+      });
+    }
+  });
 
-export const VoiceIntentExtractionSchema = z.object({
-  transcript: z.string().max(500),
-  category: StationCategorySchema,
-  urgency: UrgencySchema,
-  summaryNeed: z.string().max(240),
-  extractedSlots: z.record(z.string(), z.string()).default({}),
-  confidence: z.number().min(0).max(1).default(0.85),
+export type VoiceDispatchRequest = z.infer<typeof VoiceDispatchRequestSchema>;
+
+export const GeminiVoiceSignalSchema = z.object({
+  category: DispatchCategorySchema,
+  urgency: DispatchUrgencySchema,
+  cleanSummary: z.string().min(2).max(220),
+  recallPreviousProvider: z.boolean().default(false),
+  transcript: z.string().min(1).max(400),
 });
+export type GeminiVoiceSignal = z.infer<typeof GeminiVoiceSignalSchema>;
 
-export const MatchStationsQuerySchema = z.object({
-  lat: z.coerce.number().min(VIETNAM_GEO_BOUNDS.minLat).max(VIETNAM_GEO_BOUNDS.maxLat),
-  lng: z.coerce.number().min(VIETNAM_GEO_BOUNDS.minLng).max(VIETNAM_GEO_BOUNDS.maxLng),
-  category: StationCategorySchema.optional(),
-  urgency: UrgencySchema.optional().default('normal'),
-  maxRadiusMeters: z.coerce.number().int().min(500).max(20_000).default(5_000),
-  limit: z.coerce.number().int().min(1).max(30).default(15),
+/* ---------------- Bids, Accept Lock & Review ---------------- */
+
+export const SubmitBidRequestSchema = z.object({
+  providerId: z.string().uuid(),
+  quotedPriceVnd: z.number().int().min(10_000).max(50_000_000),
+  etaMinutes: z.number().int().min(2).max(120),
+  note: z.string().trim().max(160).default(''),
 });
+export type SubmitBidRequest = z.infer<typeof SubmitBidRequestSchema>;
 
-// ---- 2. Anti-Scrape Reveal Phone, Verified Review & Claim Station ----
-export const RevealPhoneSchema = z.object({
-  deviceHash: DeviceHashSchema,
-  turnstileToken: z.string().trim().min(4, 'Thiếu mã xác thực chống bot').max(2048),
-  callerLat: VietnamLatSchema.optional(),
-  callerLng: VietnamLngSchema.optional(),
+export const AcceptBidRequestSchema = z.object({
+  bidId: z.string().uuid(),
+  deviceHash: z.string().trim().min(8).max(128),
+  turnstileToken: z.string().trim().max(2048).optional(),
 });
+export type AcceptBidRequest = z.infer<typeof AcceptBidRequestSchema>;
 
-export const CreateStationReviewSchema = z.object({
-  callSessionId: z.string().uuid('Mã phiên gọi không hợp lệ'),
-  reviewToken: z.string().trim().min(16).max(128),
-  deviceHash: DeviceHashSchema,
-  isHelpful: z.boolean(),
-  answered: z.boolean().default(true),
-  rating: z.number().int().min(1).max(5).default(5),
-  reportReason: ReviewReportReasonSchema.default('none'),
-  comment: z.string().trim().max(400).optional().default(''),
+export const ExpandWaveRequestSchema = z.object({
+  deviceHash: z.string().trim().min(8).max(128),
+  forceFallback: z.boolean().default(false),
 });
+export type ExpandWaveRequest = z.infer<typeof ExpandWaveRequestSchema>;
 
-export const CreateStationClaimSchema = z.object({
-  claimantName: z.string().trim().min(2, 'Vui lòng nhập họ tên chủ cơ sở').max(120),
-  claimantPhone: VietnamesePhoneSchema,
-  proofNote: z.string().trim().min(6, 'Vui lòng mô tả ngắn địa chỉ/bảng hiệu để xác minh').max(400),
-  deviceHash: DeviceHashSchema,
+export const SubmitDispatchReviewSchema = z.object({
+  deviceHash: z.string().trim().min(8).max(128),
+  rating: z.number().int().min(1).max(5),
+  isPriceHonest: z.boolean().default(true),
+  quickTags: z.array(z.string().trim().max(40)).max(5).default([]),
+  disputeNote: z.string().trim().max(300).optional(),
 });
+export type SubmitDispatchReview = z.infer<typeof SubmitDispatchReviewSchema>;
 
-// ---- 3. Partner On-Duty Toggle & Webhook ----
-export const PartnerToggleOnDutySchema = z.object({
+/* ---------------- Partner Duty & Micro-Pro Registration ---------------- */
+
+export const PartnerDutyToggleSchema = z.object({
+  providerId: z.string().uuid(),
   isOnDuty: z.boolean(),
-  note: z.string().trim().max(160).optional(),
+  lat: z.number().min(8.18).max(23.4).optional(),
+  lng: z.number().min(102.14).max(109.5).optional(),
 });
+export type PartnerDutyToggle = z.infer<typeof PartnerDutyToggleSchema>;
 
-export const PartnerWebhookToggleSchema = z.object({
-  stationId: z.string().uuid(),
-  isOnDuty: z.boolean(),
-  channel: z.enum(['zalo', 'telegram', 'web']).default('zalo'),
-  actorId: z.string().trim().min(2).max(100),
+export const RegisterMicroProSchema = z.object({
+  displayName: z.string().trim().min(2).max(120),
+  providerType: ProviderTypeSchema.default('micro_pro'),
+  categories: z.array(DispatchCategorySchema).min(1).max(6),
+  plainPhone: z.string().trim().regex(/^0[0-9]{8,10}$/, 'Số điện thoại Việt Nam không hợp lệ'),
+  addressText: z.string().trim().min(4).max(220),
+  provinceCode: z.string().trim().min(2).max(12).default('CT'),
+  lat: z.number().min(8.18).max(23.4),
+  lng: z.number().min(102.14).max(109.5),
+  serviceRadiusMeters: z.number().int().min(500).max(15_000).default(3000),
+  cccdLast4: z.string().trim().regex(/^[0-9]{4}$/, 'Nhập 4 số cuối CCCD để Admin đối chiếu').optional(),
 });
+export type RegisterMicroProRequest = z.infer<typeof RegisterMicroProSchema>;
 
-// ---- 4. Admin & Root Admin Schemas ----
-export const AdminParseImportSchema = z.object({
-  rawText: z.string().trim().min(10, 'Nội dung dán vào quá ngắn').max(4000),
-  sourceUrl: z.string().url().max(500).optional().or(z.literal('')),
-  provinceSlug: z.string().trim().min(2).max(80).default('can-tho'),
-  hintCategory: StationCategorySchema.optional(),
+/* ---------------- Admin Control Center Schemas ---------------- */
+
+export const AdminVerifyProviderSchema = z.object({
+  isVerified: z.boolean(),
+  verifyCccd: z.boolean().default(true),
+  serviceRadiusMeters: z.number().int().min(500).max(15_000).optional(),
+  lat: z.number().min(8.18).max(23.4).optional(),
+  lng: z.number().min(102.14).max(109.5).optional(),
 });
+export type AdminVerifyProviderRequest = z.infer<typeof AdminVerifyProviderSchema>;
 
-export const AdminUpdateCandidateSchema = z.object({
-  status: SourceCandidateStatusSchema,
-  adminNotes: z.string().trim().max(600).optional(),
-  feedbackPositiveCount: z.number().int().min(0).max(10000).optional(),
-  feedbackNegativeCount: z.number().int().min(0).max(10000).optional(),
+export const AdminUpsertPriceShieldSchema = z.object({
+  id: z.string().uuid().optional(),
+  provinceCode: z.string().trim().min(2).max(12),
+  category: DispatchCategorySchema,
+  serviceLabel: z.string().trim().min(2).max(140),
+  minPriceVnd: z.number().int().min(10_000).max(50_000_000),
+  maxPriceVnd: z.number().int().min(10_000).max(50_000_000),
+  unitLabel: z.string().trim().min(2).max(80),
 });
+export type AdminUpsertPriceShieldRequest = z.infer<typeof AdminUpsertPriceShieldSchema>;
 
-export const AdminPromoteCandidateSchema = z.object({
-  displayName: z.string().trim().min(3).max(160),
-  category: StationCategorySchema,
-  tier: StationTierSchema.default('verified_anchor'),
-  anchorMode: AnchorModeSchema.default('on_duty_enabled'),
-  lat: VietnamLatSchema,
-  lng: VietnamLngSchema,
-  addressText: z.string().trim().min(4).max(240),
-  serviceRadiusMeters: z.number().int().min(500).max(20_000).default(4_000),
-  isLateNight: z.boolean().default(false),
-  isOnDuty: z.boolean().default(true),
-  priceMin: z.number().int().min(0).max(50_000_000).default(50_000),
-  priceMax: z.number().int().min(0).max(50_000_000).default(250_000),
-  priceNote: z.string().trim().max(240).optional().default(''),
-  plainPhone: VietnamesePhoneSchema.optional(),
-  operatingHoursLabel: z.string().trim().max(80).optional().default('07:00 - 22:00'),
+export const AdminResolveDisputeSchema = z.object({
+  status: DisputeStatusSchema,
+  resolutionNote: z.string().trim().max(300).optional(),
 });
+export type AdminResolveDisputeRequest = z.infer<typeof AdminResolveDisputeSchema>;
 
-export const AdminUpdateStationAnchorSchema = z.object({
-  lat: VietnamLatSchema.optional(),
-  lng: VietnamLngSchema.optional(),
-  serviceRadiusMeters: z.number().int().min(500).max(20_000).optional(),
-  tier: StationTierSchema.optional(),
-  status: StationStatusSchema.optional(),
-  anchorMode: AnchorModeSchema.optional(),
-  isLateNight: z.boolean().optional(),
-  isOnDuty: z.boolean().optional(),
-  priceMin: z.number().int().min(0).max(50_000_000).optional(),
-  priceMax: z.number().int().min(0).max(50_000_000).optional(),
-  operatingHoursLabel: z.string().trim().max(80).optional(),
-});
+/* ---------------- Shared Public / Domain Record Types ---------------- */
 
-export const AdminCreateDemandTaskSchema = z.object({
-  category: StationCategorySchema,
-  provinceSlug: z.string().trim().min(2).max(80).default('can-tho'),
-  wardName: z.string().trim().min(2).max(120),
-  lat: VietnamLatSchema,
-  lng: VietnamLngSchema,
-  note: z.string().trim().max(400),
-});
-
-export const RootAdminUpsertProfileSchema = z.object({
-  email: z.string().email(),
-  fullName: z.string().trim().min(2).max(120),
-  role: AdminRoleSchema,
-  assignedProvinceSlugs: z.array(z.string().min(2).max(80)).default(['can-tho']),
-  isActive: z.boolean().default(true),
-});
-
-// ---- Domain / API Response TypeScript Interfaces ----
-
-export interface WardRecord {
+export interface ProviderPublicRecord {
   id: string;
-  province_id: string;
-  code: string;
-  slug: string;
-  name: string;
-  ward_type: string;
-  legacy_names: string[];
-  legacy_district: string | null;
-  merger_note: string | null;
-  center_lat: number;
-  center_lng: number;
-}
-
-export interface StationPublicRecord {
-  id: string;
-  slug: string;
   display_name: string;
-  category: StationCategoryId;
-  tier: StationTier;
-  status: StationStatus;
-  trust_score: number;
-  monitoring_tier: MonitoringTier;
-  anchor_mode: AnchorMode;
-  is_on_duty: boolean;
+  provider_type: ProviderType;
+  categories: DispatchCategoryId[];
+  province_code: string;
+  address_text: string;
   lat: number;
   lng: number;
-  address_text: string;
   service_radius_m: number;
-  operating_hours: { label: string; open?: string; close?: string };
-  is_late_night: boolean;
-  price_min: number;
-  price_max: number;
-  price_note: string | null;
+  is_on_duty: boolean;
+  is_verified: boolean;
+  cccd_verified_at: string | null;
+  trust_score: number;
+  acceptance_rate: number;
+  median_eta_min: number;
   phone_masked: string;
-  source_origin: string;
-  reviews_count: number;
-  helpful_rate: number;
+  jobs_completed_nearby: number;
   distance_meters?: number;
-  match_rank_score?: number;
-  last_verified_at: string | null;
+  dispatch_score?: number;
+  last_heartbeat_at: string;
 }
 
-export interface VoiceResolveResponse {
-  status: 'matched' | 'needs_clarification';
-  aiEngine: 'gemini_flash' | 'regional_nlp_fallback' | 'quick_chip';
-  transcript: string;
-  category: StationCategoryId;
-  urgency: UrgencyLevel;
-  summaryNeed: string;
-  extractedSlots: Record<string, string>;
-  clarificationQuestions: ClarificationQuestion[];
-  stations: StationPublicRecord[];
-  tier1Count: number;
-  tier2Count: number;
-  unmetDemandLogged: boolean;
-}
-
-export interface RevealPhoneResponse {
-  stationId: string;
-  displayName: string;
-  phone: string;
-  telUri: string;
-  zaloUri: string;
-  callSessionId: string;
-  reviewToken: string;
-  reviewExpiresAt: string;
-}
-
-export interface StationReviewRecord {
+export interface PriceShieldRecord {
   id: string;
-  station_id: string;
-  is_helpful: boolean;
-  answered: boolean;
-  rating: number;
-  report_reason: ReviewReportReason;
-  comment: string;
+  province_code: string;
+  category: DispatchCategoryId;
+  service_label: string;
+  min_price_vnd: number;
+  max_price_vnd: number;
+  unit_label: string;
+  updated_at: string;
+}
+
+export interface DispatchBidRecord {
+  id: string;
+  dispatch_id: string;
+  provider_id: string;
+  provider_name: string;
+  provider_type: ProviderType;
+  provider_trust_score: number;
+  provider_jobs_nearby: number;
+  provider_verified: boolean;
+  distance_meters: number;
+  quoted_price_vnd: number;
+  eta_minutes: number;
+  note: string;
+  is_within_shield: boolean;
+  status: BidStatus;
   created_at: string;
 }
 
-export interface SourceCandidateRecord {
+export interface DispatchRecord {
   id: string;
-  display_name: string;
-  category: StationCategoryId;
-  province_slug: string;
-  address_text: string;
+  device_hash: string;
   lat: number;
   lng: number;
-  phone_masked: string;
-  source_type: 'osm_overpass' | 'admin_quick_import' | 'demand_gap_task';
-  source_url: string | null;
-  raw_excerpt: string;
-  feedback_positive_count: number;
-  feedback_negative_count: number;
-  ai_feedback_summary: string;
-  status: 'pending' | 'watching' | 'contacted' | 'approved' | 'rejected';
-  admin_notes: string;
+  province_code: string;
+  category: DispatchCategoryId;
+  urgency: DispatchUrgency;
+  clean_summary: string;
+  price_shield_min: number;
+  price_shield_max: number;
+  current_wave: 1 | 2 | 3;
+  status: DispatchStatus;
+  preferred_provider_id: string | null;
+  matched_provider_id: string | null;
+  matched_bid_id: string | null;
+  expires_at: string;
+  created_at: string;
+  bids: DispatchBidRecord[];
+  wave_notified_count?: number;
+  fallback_providers?: ProviderPublicRecord[];
+}
+
+export interface AcceptBidRevealResponse {
+  dispatchId: string;
+  bidId: string;
+  status: 'matched';
+  provider: {
+    id: string;
+    displayName: string;
+    providerType: ProviderType;
+    trustScore: number;
+    lat: number;
+    lng: number;
+    addressText: string;
+    phoneMasked: string;
+    revealedPhone: string;
+    telUri: string;
+    zaloUri: string;
+  };
+  quotedPriceVnd: number;
+  etaMinutes: number;
+  isWithinShield: boolean;
+}
+
+export interface DemandGapRecord {
+  id: string;
+  dispatch_id: string | null;
+  lat: number;
+  lng: number;
+  province_code: string;
+  category: DispatchCategoryId;
+  raw_need: string;
+  resolved: boolean;
   created_at: string;
 }
 
-export interface DemandGapHotspotRecord {
+export interface SecurityDisputeRecord {
   id: string;
-  province_slug: string;
-  ward_name: string;
-  category: StationCategoryId;
-  demand_count: number;
-  latest_need: string;
-  center_lat: number;
-  center_lng: number;
-  last_seen_at: string;
+  type: DisputeType;
+  dispatch_id: string | null;
+  provider_id: string | null;
+  provider_name?: string | null;
+  device_hash: string | null;
+  details: Record<string, unknown>;
+  status: DisputeStatus;
+  created_at: string;
 }
 
-export interface AdminProfileRecord {
-  user_id: string;
-  email: string;
-  full_name: string;
-  role: 'root_admin' | 'local_admin';
-  assigned_province_slugs: string[];
-  is_active: boolean;
+export interface AdminBentoDashboardPayload {
+  kpis: {
+    dispatchesToday: number;
+    dispatchesWoWPercent: number;
+    matchedUnder30sRate: number;
+    matchedUnder30sWoWPercent: number;
+    providersOnDuty: number;
+    providersTotal: number;
+    verifiedProviders: number;
+    openDisputes: number;
+    openDemandGaps: number;
+    botBlocks24h: number;
+  };
+  trendSeries: Array<{
+    label: string;
+    wave1Rate: number;
+    wave2Rate: number;
+    shieldHonestRate: number;
+  }>;
+  waveBreakdown: Array<{
+    label: string;
+    wave1: number;
+    wave2: number;
+    fallback: number;
+  }>;
+  recentDispatches: DispatchRecord[];
+  providers: ProviderPublicRecord[];
+  priceShields: PriceShieldRecord[];
+  disputes: SecurityDisputeRecord[];
+  demandGaps: DemandGapRecord[];
 }
-
-export type VoiceResolveInput = z.infer<typeof VoiceResolveSchema>;
-export type VoiceIntentExtraction = z.infer<typeof VoiceIntentExtractionSchema>;
-export type MatchStationsQuery = z.infer<typeof MatchStationsQuerySchema>;
-export type RevealPhoneInput = z.infer<typeof RevealPhoneSchema>;
-export type CreateStationReviewInput = z.infer<typeof CreateStationReviewSchema>;
-export type CreateStationClaimInput = z.infer<typeof CreateStationClaimSchema>;
-export type AdminParseImportInput = z.infer<typeof AdminParseImportSchema>;
-export type AdminUpdateCandidateInput = z.infer<typeof AdminUpdateCandidateSchema>;
-export type AdminPromoteCandidateInput = z.infer<typeof AdminPromoteCandidateSchema>;
-export type AdminUpdateStationAnchorInput = z.infer<typeof AdminUpdateStationAnchorSchema>;
-export type PartnerToggleOnDutyInput = z.infer<typeof PartnerToggleOnDutySchema>;
-export type PartnerWebhookToggleInput = z.infer<typeof PartnerWebhookToggleSchema>;
-export type RootAdminUpsertProfileInput = z.infer<typeof RootAdminUpsertProfileSchema>;

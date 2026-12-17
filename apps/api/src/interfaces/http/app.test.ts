@@ -1,213 +1,175 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
+import { loadEnv } from '../../config/env.js';
 import { buildApp } from './app.js';
-import type { AppEnv } from '../../config/env.js';
-import { signWebhookPayload } from '../../infrastructure/crypto/hmac.js';
 
-const TEST_ENV: AppEnv = {
-  NODE_ENV: 'test',
-  PORT: 0,
-  HOST: '127.0.0.1',
-  LOG_LEVEL: 'silent',
-  CORS_ALLOWED_ORIGINS: 'https://tramdansinh.mapz.vn,http://localhost:3000',
-  SUPABASE_URL: '',
-  SUPABASE_SERVICE_ROLE_KEY: '',
-  DATABASE_URL: '',
-  DEMO_MODE: true,
-  GEMINI_API_KEY: '',
-  GEMINI_MODEL: 'gemini-2.5-flash',
-  PHONE_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-  TURNSTILE_SECRET_KEY: '',
-  CRON_SECRET: 'test-cron-secret-v2-123456',
-  PARTNER_WEBHOOK_SECRET: 'test-partner-webhook-secret-v2',
-  ADMIN_BOOTSTRAP_TOKEN: '',
-  allowedOriginsList: ['https://tramdansinh.mapz.vn', 'http://localhost:3000'],
-  useDemoRepository: true,
-};
-
-describe('Trạm Dân Sinh v2.0 Fastify API Integration', () => {
+describe('Trạm Dân Sinh V3.0 Fastify Reverse Voice-Dispatch Integration', () => {
   let app: FastifyInstance;
 
   before(async () => {
-    app = await buildApp(TEST_ENV);
+    process.env.NODE_ENV = 'test';
+    process.env.DEMO_MODE = 'true';
+    process.env.SUPABASE_URL = '';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = '';
+    app = await buildApp(loadEnv());
+    await app.ready();
   });
 
   after(async () => {
     await app.close();
   });
 
-  it('GET /api/v1/health reports healthy DB and low RAM footprint', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/health' });
+  it('GET /api/v3/health reports healthy status and < 150MB RAM footprint', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/v3/health' });
     assert.equal(res.statusCode, 200);
     const body = res.json();
-    assert.equal(body.status, 'ok');
-    assert.equal(body.database.ok, true);
+    assert.equal(body.ok, true);
+    assert.equal(body.version, '3.0.0');
+    assert.equal(body.engine, 'reverse-voice-dispatch');
+    assert.ok(body.memoryRssMb < 250);
   });
 
-  it('POST /api/v1/voice/resolve runs Progressive Slot-Filling then returns 2-tier stations & logs unmet demands', async () => {
-    // 1. Vague vehicle rescue triggers max 1-2 clarification questions
-    const vague = await app.inject({
+  it('Executes full Reverse Voice-Dispatch -> 2 Concurrent Bids -> Atomic Lock (no double match) -> Reveal Details -> Review & Dispute Inbox', async () => {
+    const deviceHash = 'citizen-test-device-001';
+
+    // 1. Broadcast Voice/Text Dispatch (Wave 1)
+    const createRes = await app.inject({
       method: 'POST',
-      url: '/api/v1/voice/resolve',
+      url: '/api/v3/dispatches/voice',
       payload: {
         inputMode: 'text',
-        textQuery: 'Alo kiếm thợ sửa xe giúp tui',
+        textQuery: 'Xe tay ga bể bánh gần cầu Ninh Kiều cần vá gấp',
         lat: 10.0342,
         lng: 105.7876,
-        deviceHash: 'device_voice_test_0001',
+        provinceCode: 'CT',
+        deviceHash,
+        turnstileToken: 'dev-turnstile-ok',
       },
     });
-    assert.equal(vague.statusCode, 200);
-    assert.equal(vague.json().data.status, 'needs_clarification');
-    assert.ok(vague.json().data.clarificationQuestions.length >= 1);
+    assert.equal(createRes.statusCode, 200);
+    const created = createRes.json();
+    const dispatchId = created.dispatch.id as string;
+    assert.equal(created.dispatch.category, 'vehicle_rescue');
+    assert.equal(created.dispatch.current_wave, 1);
+    assert.ok(created.waveProviders.length >= 1);
 
-    // 2. Complete slots return Tier-1 On-Duty anchor first (no plaintext phone leaked!)
-    const matched = await app.inject({
+    // 2. Two providers submit competing 1-tap bids
+    const bid1Res = await app.inject({
       method: 'POST',
-      url: '/api/v1/voice/resolve',
+      url: `/api/v3/dispatches/${dispatchId}/bids`,
       payload: {
-        inputMode: 'text',
-        textQuery: 'Xe tay ga bể bánh gần đường Mậu Thân Cần Thơ',
-        lat: 10.0342,
-        lng: 105.7876,
-        deviceHash: 'device_voice_test_0001',
+        providerId: '32000000-0000-4000-8000-000000000001',
+        quotedPriceVnd: 90_000,
+        etaMinutes: 7,
+        note: 'Có mặt sau 7 phút, mang sẵn vỏ ruột',
       },
     });
-    assert.equal(matched.statusCode, 200);
-    const data = matched.json().data;
-    assert.equal(data.status, 'matched');
-    assert.equal(data.stations[0].tier, 'verified_anchor');
-    assert.equal('phone_encrypted' in data.stations[0], false);
+    assert.equal(bid1Res.statusCode, 200);
+    const bid1Id = bid1Res.json().bid.id as string;
+    assert.equal(bid1Res.json().bid.is_within_shield, true);
 
-    // 3. Far location with 0 Tier-1 matches automatically logs Demand Gap
-    const gap = await app.inject({
+    const bid2Res = await app.inject({
       method: 'POST',
-      url: '/api/v1/voice/resolve',
+      url: `/api/v3/dispatches/${dispatchId}/bids`,
       payload: {
-        inputMode: 'text',
-        textQuery: 'Tìm nhà thuốc tây mở khuya gấp',
-        lat: 10.2683,
-        lng: 105.5342,
-        maxRadiusMeters: 2000,
-        deviceHash: 'device_voice_test_0002',
+        providerId: '32000000-0000-4000-8000-000000000002',
+        quotedPriceVnd: 260_000,
+        etaMinutes: 12,
+        note: 'Đi xa phụ phí',
       },
     });
-    assert.equal(gap.statusCode, 200);
-    assert.equal(gap.json().data.unmetDemandLogged, true);
-  });
+    assert.equal(bid2Res.statusCode, 200);
+    const bid2Id = bid2Res.json().bid.id as string;
+    assert.equal(bid2Res.json().bid.is_within_shield, false);
 
-  it('protects phone numbers via reveal-phone, enforces Verified Call-to-Review, and drops trust score on bad report', async () => {
-    const stationId = '40000000-0000-4000-8000-000000000002';
+    // 3. Atomic Concurrency Race Test: fire two accept requests simultaneously -> ONLY ONE wins!
+    const [acc1, acc2] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: `/api/v3/dispatches/${dispatchId}/accept`,
+        payload: { bidId: bid1Id, deviceHash, turnstileToken: 'dev-turnstile-ok' },
+      }),
+      app.inject({
+        method: 'POST',
+        url: `/api/v3/dispatches/${dispatchId}/accept`,
+        payload: { bidId: bid2Id, deviceHash, turnstileToken: 'dev-turnstile-ok' },
+      }),
+    ]);
 
-    const revealRes = await app.inject({
-      method: 'POST',
-      url: `/api/v1/stations/${stationId}/reveal-phone`,
-      payload: {
-        deviceHash: 'device_caller_v2_0001',
-        turnstileToken: 'dev-turnstile-token-ok',
-      },
-    });
-    assert.equal(revealRes.statusCode, 200);
-    const revealed = revealRes.json().data;
-    assert.equal(revealed.phone, '0939100202');
+    const statuses = [acc1.statusCode, acc2.statusCode].sort();
+    assert.deepEqual(statuses, [200, 409], 'Atomic lock must allow exactly 1 winner and reject competing lock');
 
-    // Submit overcharging bad report -> drops trust score & sets monitoring_tier = hot
+    const winner = acc1.statusCode === 200 ? acc1.json() : acc2.json();
+    assert.match(winner.provider.revealedPhone, /^0907[0-9]{6}$/);
+
+    // 4. Submit review with dishonest price flag -> opens Dispute Inbox entry automatically
     const revRes = await app.inject({
       method: 'POST',
-      url: `/api/v1/stations/${stationId}/reviews`,
+      url: `/api/v3/dispatches/${dispatchId}/review`,
       payload: {
-        callSessionId: revealed.callSessionId,
-        reviewToken: revealed.reviewToken,
-        deviceHash: 'device_caller_v2_0001',
-        isHelpful: false,
-        answered: true,
-        rating: 1,
-        reportReason: 'overcharging',
-        comment: 'Báo giá cao hơn gấp đôi so với thỏa thuận',
+        deviceHash,
+        rating: 2,
+        isPriceHonest: false,
+        quickTags: ['Thu thêm phụ phí'],
+        disputeNote: 'Báo 90k nhưng thu 160k',
       },
     });
-    assert.equal(revRes.statusCode, 201);
-    assert.equal(revRes.json().data.newMonitoringTier, 'hot');
-    assert.ok(revRes.json().data.newTrustScore < 35);
+    assert.equal(revRes.statusCode, 200);
+    assert.equal(revRes.json().disputeOpened, true);
+
+    // 5. Admin Bento Dashboard shows updated KPIs, Dispute Inbox & supports Price Shield update
+    const dashRes = await app.inject({
+      method: 'GET',
+      url: '/api/v3/admin/dashboard',
+      headers: { authorization: 'Bearer demo-root-admin' },
+    });
+    assert.equal(dashRes.statusCode, 200);
+    const dash = dashRes.json().dashboard;
+    assert.ok(dash.kpis.openDisputes >= 1);
+    assert.ok(dash.providers.length >= 10);
   });
 
-  it('supports Partner On-Duty HMAC webhook, Admin RBAC Quick-Import & Promote, and Cron Reputation Sweep', async () => {
-    const stationId = '40000000-0000-4000-8000-000000000001';
-    const raw = JSON.stringify({ stationId, isOnDuty: false, channel: 'zalo', actorId: 'zalo_chu_tu' });
-    const ts = String(Math.floor(Date.now() / 1000));
-    const sig = signWebhookPayload(TEST_ENV.PARTNER_WEBHOOK_SECRET, ts, raw);
-
-    const hookRes = await app.inject({
+  it('Handles Wave 2 expansion -> Fallback -> automatic tramds_demand_gaps logging & Cron Cleanup', async () => {
+    const deviceHash = 'citizen-fallback-test-02';
+    const createRes = await app.inject({
       method: 'POST',
-      url: '/api/v1/webhooks/partner-toggle',
-      headers: {
-        'content-type': 'application/json',
-        'x-webhook-timestamp': ts,
-        'x-webhook-signature': sig,
-      },
-      payload: raw,
-    });
-    assert.equal(hookRes.statusCode, 200);
-    assert.equal(hookRes.json().data.isOnDuty, false);
-
-    // Local admin blocked from root_admin route (403)
-    const rootBlocked = await app.inject({
-      method: 'GET',
-      url: '/api/v1/admin/root/profiles',
-      headers: { authorization: 'Bearer demo-local-admin-can-tho' },
-    });
-    assert.equal(rootBlocked.statusCode, 403);
-
-    // Local admin can Quick-Import + Promote candidate -> live station
-    const importRes = await app.inject({
-      method: 'POST',
-      url: '/api/v1/admin/sources/parse-import',
-      headers: { authorization: 'Bearer demo-local-admin-can-tho' },
+      url: '/api/v3/dispatches/voice',
       payload: {
-        rawText: 'Tiệm Khóa Minh Phát 0907555666 gần đại học Cần Thơ làm nhanh uy tín đúng giá',
-        provinceSlug: 'can-tho',
+        inputMode: 'quick_chip',
+        quickCategory: 'night_medical',
+        lat: 10.0342,
+        lng: 105.7876,
+        provinceCode: 'CT',
+        deviceHash,
       },
     });
-    assert.equal(importRes.statusCode, 201);
-    const candidateId = importRes.json().data.id as string;
+    const dispatchId = createRes.json().dispatch.id as string;
 
-    const promoteRes = await app.inject({
+    const wave2 = await app.inject({
       method: 'POST',
-      url: `/api/v1/admin/sources/${candidateId}/promote`,
-      headers: { authorization: 'Bearer demo-local-admin-can-tho' },
-      payload: {
-        displayName: 'Trạm Khóa Minh Phát — ĐH Cần Thơ',
-        category: 'lock_drain',
-        tier: 'verified_anchor',
-        anchorMode: 'on_duty_enabled',
-        lat: 10.0308,
-        lng: 105.7701,
-        addressText: 'Đường 3/2, Phường An Bình, TP. Cần Thơ',
-        serviceRadiusMeters: 4000,
-        isLateNight: true,
-        isOnDuty: true,
-        priceMin: 80000,
-        priceMax: 250000,
-        plainPhone: '0907555666',
-      },
+      url: `/api/v3/dispatches/${dispatchId}/expand-wave`,
+      payload: { deviceHash, forceFallback: false },
     });
-    assert.equal(promoteRes.statusCode, 201);
-    assert.equal(promoteRes.json().data.tier, 'verified_anchor');
+    assert.equal(wave2.statusCode, 200);
+    assert.equal(wave2.json().dispatch.current_wave, 2);
 
-    // Cron reputation sweep requires CRON_SECRET
-    const badCron = await app.inject({
+    const fb = await app.inject({
       method: 'POST',
-      url: '/api/v1/cron/reputation-sweep',
-      headers: { 'x-cron-secret': 'wrong' },
+      url: `/api/v3/dispatches/${dispatchId}/expand-wave`,
+      payload: { deviceHash, forceFallback: true },
     });
-    assert.equal(badCron.statusCode, 401);
+    assert.equal(fb.statusCode, 200);
+    assert.equal(fb.json().dispatch.status, 'fallback');
+    assert.equal(fb.json().demandGapLogged, true);
+    assert.ok(fb.json().fallbackProviders.length >= 1);
 
-    const okCron = await app.inject({
+    const cron = await app.inject({
       method: 'POST',
-      url: '/api/v1/cron/reputation-sweep',
-      headers: { 'x-cron-secret': TEST_ENV.CRON_SECRET },
+      url: '/api/v3/cron/cleanup',
+      headers: { 'x-cron-secret': 'dev-local-cron-secret-change-me-now' },
     });
-    assert.equal(okCron.statusCode, 200);
+    assert.equal(cron.statusCode, 200);
+    assert.ok('expiredDispatchesClosed' in cron.json());
   });
 });

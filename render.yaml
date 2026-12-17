@@ -1,5 +1,5 @@
 # ============================================================================
-# Render Free Web Service Reference — Trạm Dân Sinh v2.0 Backend API
+# Render Free Web Service Reference — Trạm Dân Sinh V3.0 Reverse Voice-Dispatch
 # NOTE: On Render Free ($0/month), create via New + -> Web Service and apply
 # these exact build/start commands and environment variables.
 # ============================================================================
@@ -10,7 +10,7 @@ services:
     plan: free
     region: singapore
     autoDeploy: true
-    healthCheckPath: /api/v1/health
+    healthCheckPath: /api/v3/health
     buildCommand: npm ci --include=dev && npm run build:shared && npm run build:api
     startCommand: npm run start --workspace=@tram-dan-sinh/api
     envVars:

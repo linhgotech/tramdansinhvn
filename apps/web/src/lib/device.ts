@@ -1,47 +1,73 @@
-const DEVICE_HASH_KEY = 'tramds_v2_device_hash';
+import type { DispatchCategoryId } from '@tram-dan-sinh/shared';
+
+const DEVICE_STORAGE_KEY = 'tramds_v3_device_hash';
+const MEMORY_PREFIX = 'tramds_v3_fav_provider_';
 
 export function getOrCreateDeviceHash(): string {
-  if (typeof window === 'undefined') return 'ssr_anonymous_device_v2';
-  const existing = window.localStorage.getItem(DEVICE_HASH_KEY);
-  if (existing && /^[a-zA-Z0-9_-]{16,128}$/.test(existing)) return existing;
-  const rnd =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID().replace(/-/g, '')
-      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
-  const generated = `tdsv2_${rnd}`;
-  window.localStorage.setItem(DEVICE_HASH_KEY, generated);
-  return generated;
+  if (typeof window === 'undefined') return 'ssr-device-hash';
+  try {
+    const existing = window.localStorage.getItem(DEVICE_STORAGE_KEY);
+    if (existing && existing.length >= 12) return existing;
+    const generated = `tds3-${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+    window.localStorage.setItem(DEVICE_STORAGE_KEY, generated);
+    return generated;
+  } catch {
+    return 'tds3-anon-fallback';
+  }
+}
+
+export interface PreferredProviderMemory {
+  providerId: string;
+  providerName: string;
+  savedAt: string;
+}
+
+export function savePreferredProviderMemory(
+  category: DispatchCategoryId,
+  memory: PreferredProviderMemory,
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(`${MEMORY_PREFIX}${category}`, JSON.stringify(memory));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getPreferredProviderMemory(
+  category: DispatchCategoryId,
+): PreferredProviderMemory | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(`${MEMORY_PREFIX}${category}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PreferredProviderMemory;
+    return parsed?.providerId ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function formatVnd(amount: number): string {
+  return `${Math.round(amount).toLocaleString('vi-VN')}đ`;
 }
 
 export function formatDistanceVi(meters?: number): string {
-  if (meters === undefined || meters === null || Number.isNaN(meters)) return 'Gần bạn';
-  if (meters < 1000) return `${Math.round(meters)} m`;
+  if (meters === undefined || !Number.isFinite(meters)) return 'Gần bạn';
+  if (meters < 1000) return `${Math.round(meters)}m`;
   return `${(meters / 1000).toFixed(1)} km`;
-}
-
-export function formatVndCompact(amount: number): string {
-  if (amount >= 1_000_000) {
-    const tr = amount / 1_000_000;
-    return `${Number.isInteger(tr) ? tr : tr.toFixed(1)}tr`;
-  }
-  if (amount >= 1_000) return `${Math.round(amount / 1_000)}k`;
-  return `${amount}đ`;
-}
-
-export function formatPriceRange(min: number, max: number): string {
-  if (min === 0 && max === 0) return 'Thỏa thuận minh bạch';
-  return `${formatVndCompact(min)} – ${formatVndCompact(max)}`;
 }
 
 export function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onloadend = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const base64 = result.includes(',') ? result.split(',')[1] ?? '' : result;
-      resolve(base64);
+      const result = reader.result;
+      if (typeof result !== 'string') return reject(new Error('Không đọc được dữ liệu âm thanh.'));
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
     };
-    reader.onerror = () => reject(new Error('Không thể mã hóa đoạn ghi âm.'));
+    reader.onerror = () => reject(new Error('Lỗi đọc file ghi âm.'));
     reader.readAsDataURL(blob);
   });
 }

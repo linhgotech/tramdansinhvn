@@ -1,22 +1,21 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { FastifyRequest } from 'fastify';
-import type { AdminProfileRecord } from '@tram-dan-sinh/shared';
 import { AppError } from '../../domain/errors.js';
-import type { TramdsV2Repository } from '../../domain/repository.js';
+import type { TramdsV3Repository } from '../../domain/repository.js';
 import { timingSafeEqualStr } from '../crypto/phone-cipher.js';
 
 export interface AuthenticatedActor {
   userId: string;
   email: string;
-  role: 'root_admin' | 'local_admin' | 'station_owner';
-  assignedProvinceSlugs: string[];
+  role: 'root_admin' | 'local_admin';
+  assignedProvinceCodes: string[];
 }
 
 export class RbacAuthGuard {
   private readonly authClient: SupabaseClient | null;
 
   constructor(
-    private readonly repo: TramdsV2Repository,
+    private readonly repo: TramdsV3Repository,
     supabaseUrl: string,
     serviceRoleKey: string,
     private readonly adminBootstrapToken: string,
@@ -37,7 +36,6 @@ export class RbacAuthGuard {
     const authHeader = req.headers.authorization;
     const bootstrapHeader = req.headers['x-admin-api-key'] as string | undefined;
 
-    // 1. Optional bootstrap token (for initial root setup or controlled admin ops)
     if (
       bootstrapHeader &&
       this.adminBootstrapToken &&
@@ -47,11 +45,10 @@ export class RbacAuthGuard {
         userId: '00000000-0000-4000-8000-000000000099',
         email: 'root@tramdansinh.vn',
         role: 'root_admin',
-        assignedProvinceSlugs: ['*'],
+        assignedProvinceCodes: ['*'],
       };
     }
 
-    // 2. Local dev/test explicit demo bearer tokens (strictly blocked in production!)
     if (!this.isProduction && authHeader?.startsWith('Bearer demo-')) {
       const token = authHeader.slice(7).trim();
       if (token === 'demo-root-admin') {
@@ -59,10 +56,10 @@ export class RbacAuthGuard {
           userId: '00000000-0000-4000-8000-000000000099',
           email: 'root@tramdansinh.vn',
           role: 'root_admin',
-          assignedProvinceSlugs: ['*'],
+          assignedProvinceCodes: ['*'],
         };
       }
-      if (token === 'demo-local-admin-can-tho') {
+      if (token === 'demo-local-admin-ct') {
         if (requiredRole === 'root_admin') {
           throw new AppError(403, 'ROOT_ADMIN_REQUIRED', 'Chức năng này chỉ dành cho Root Admin.');
         }
@@ -70,12 +67,11 @@ export class RbacAuthGuard {
           userId: '00000000-0000-4000-8000-000000000098',
           email: 'admin.cantho@tramdansinh.vn',
           role: 'local_admin',
-          assignedProvinceSlugs: ['can-tho'],
+          assignedProvinceCodes: ['CT'],
         };
       }
     }
 
-    // 3. Production Supabase JWT Verification + RBAC profile check
     if (!authHeader?.startsWith('Bearer ') || !this.authClient) {
       throw new AppError(401, 'UNAUTHORIZED', 'Vui lòng đăng nhập tài khoản Quản trị viên.');
     }
@@ -86,11 +82,13 @@ export class RbacAuthGuard {
       throw new AppError(401, 'INVALID_TOKEN', 'Phiên đăng nhập hết hạn hoặc không hợp lệ.');
     }
 
-    const profile: AdminProfileRecord | null = await this.repo.getAdminProfileByUserId(
-      data.user.id,
-    );
-    if (!profile || !profile.is_active) {
-      throw new AppError(403, 'ADMIN_ACCESS_DENIED', 'Tài khoản chưa được cấp quyền Quản trị viên.');
+    const profile = await this.repo.getAdminProfileByAuthId(data.user.id);
+    if (
+      !profile ||
+      !profile.is_active ||
+      (profile.role !== 'local_admin' && profile.role !== 'root_admin')
+    ) {
+      throw new AppError(403, 'ADMIN_ACCESS_DENIED', 'Tài khoản chưa được cấp quyền Quản trị.');
     }
 
     if (requiredRole === 'root_admin' && profile.role !== 'root_admin') {
@@ -98,11 +96,11 @@ export class RbacAuthGuard {
     }
 
     return {
-      userId: profile.user_id,
+      userId: profile.id,
       email: profile.email,
       role: profile.role,
-      assignedProvinceSlugs:
-        profile.role === 'root_admin' ? ['*'] : profile.assigned_province_slugs,
+      assignedProvinceCodes:
+        profile.role === 'root_admin' ? ['*'] : profile.assigned_province_codes,
     };
   }
 }

@@ -1,1262 +1,1247 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import Link from 'next/link';
 import {
   CAN_THO_CENTER,
   CATEGORY_BY_ID,
-  STATION_CATEGORIES,
+  DISPATCH_CATEGORIES,
   VIETNAM_34_PROVINCES,
-  type AdminProfileRecord,
-  type DemandGapHotspotRecord,
-  type SourceCandidateRecord,
-  type StationCategoryId,
-  type StationPublicRecord,
+  type AdminBentoDashboardPayload,
+  type DispatchCategoryId,
+  type DispatchRecord,
+  type ProviderPublicRecord,
 } from '@tram-dan-sinh/shared';
 import {
+  Activity,
   AlertTriangle,
+  BadgeCheck,
+  Bell,
   CheckCircle2,
-  ClipboardPaste,
   Eye,
   Flame,
+  Inbox,
   KeyRound,
+  LayoutDashboard,
   MapPin,
-  Plus,
+  Radio,
   RefreshCw,
   Search,
+  Settings,
   Shield,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
-  Trash2,
   Users,
 } from 'lucide-react';
 import {
-  adminCreateDemandGapTask,
-  adminFetchDemandGaps,
-  adminFetchSources,
-  adminFetchStations,
-  adminFetchTelemetry,
-  adminParseQuickImport,
-  adminPromoteSource,
-  adminUpdateSourceStatus,
-  adminUpdateStationAnchor,
-  rootFetchAdminProfiles,
-  rootUpsertAdminProfile,
+  adminResolveDemandGap,
+  adminUpdateDispute,
+  adminUpsertPriceShield,
+  adminVerifyProvider,
+  fetchAdminBentoDashboard,
 } from '@/lib/api-client';
-import { AppHeader } from '@/components/AppHeader';
-import { StationsMap } from '@/components/StationsMap';
+import { formatVnd } from '@/lib/device';
+import { DispatchMap } from '@/components/DispatchMap';
+import { WaveBreakdownBarChart, WaveTrendChart } from '@/components/BentoCharts';
 import { AppModal } from '@/components/ui/AppModal';
 import { CountdownProgressBar } from '@/components/ui/CountdownProgressBar';
-import { LuminousRing } from '@/components/ui/LuminousRing';
 import { PaginationBar } from '@/components/ui/PaginationBar';
 import { SearchableSelect, type SelectOption } from '@/components/ui/SearchableSelect';
 import { usePagination } from '@/components/ui/use-pagination';
 import { normalizeVi } from '@/components/ui/normalize-vi';
 import { useToast } from '@/components/ui/ToastProvider';
 
-type AdminTab = 'sources' | 'anchor' | 'gaps' | 'root';
+type AdminSection =
+  | 'overview'
+  | 'live_waves'
+  | 'providers'
+  | 'price_shields'
+  | 'security'
+  | 'disputes'
+  | 'demand_gaps'
+  | 'settings';
 
-const QUICK_IMPORT_CATEGORY_OPTIONS: SelectOption[] = [
-  { value: '', label: 'Tự động phân loại bằng AI', sublabel: 'Gemini Flash nhận diện danh mục' },
-  ...STATION_CATEGORIES.map((c) => ({
-    value: c.id,
-    label: c.label,
-    sublabel: c.typicalPriceRange,
-  })),
+const SIDEBAR_ITEMS: Array<{
+  key: AdminSection;
+  label: string;
+  icon: typeof LayoutDashboard;
+}> = [
+  { key: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
+  { key: 'live_waves', label: 'Sóng trực tiếp', icon: Activity },
+  { key: 'providers', label: 'Trạm & Micro-Pro', icon: Users },
+  { key: 'price_shields', label: 'Khiên Giá', icon: ShieldCheck },
+  { key: 'security', label: 'An toàn & Chống bot', icon: ShieldAlert },
+  { key: 'disputes', label: 'Hộp thư Khiếu nại', icon: Inbox },
+  { key: 'demand_gaps', label: 'Nhu cầu trống', icon: Flame },
+  { key: 'settings', label: 'Cài đặt', icon: Settings },
 ];
 
-const ANCHOR_CATEGORY_OPTIONS: SelectOption[] = STATION_CATEGORIES.map((c) => ({
+const CATEGORY_OPTIONS: SelectOption[] = DISPATCH_CATEGORIES.map((c) => ({
   value: c.id,
   label: c.label,
-  sublabel: c.typicalPriceRange,
+  sublabel: c.unitLabel,
 }));
 
-const STATUS_FILTER_OPTIONS: SelectOption[] = [
-  { value: 'all', label: 'Tất cả trạng thái' },
-  { value: 'pending', label: 'Chờ duyệt' },
-  { value: 'watching', label: 'Theo dõi thêm' },
-  { value: 'contacted', label: 'Đã liên hệ liên kết' },
-  { value: 'approved', label: 'Đã duyệt thành Trạm' },
-  { value: 'rejected', label: 'Loại bỏ' },
-];
-
-const ROLE_OPTIONS: SelectOption[] = [
-  { value: 'local_admin', label: 'Admin Địa bàn (theo tỉnh/phường)', sublabel: 'Quản trị nguồn & Neo khu vực' },
-  { value: 'root_admin', label: 'Root Admin (34 tỉnh toàn quốc)', sublabel: 'Toàn quyền quản trị RBAC' },
-];
-
 const PROVINCE_OPTIONS: SelectOption[] = VIETNAM_34_PROVINCES.map((p) => ({
-  value: p.slug,
+  value: p.code,
   label: p.name,
-  sublabel: `${p.wardCount} xã/phường`,
   searchText: `${p.name} ${p.slug} ${p.code}`,
 }));
 
-export default function AdminPortalPage() {
+const ACTIVITY_TABS = [
+  { key: 'all', label: 'Tất cả' },
+  { key: 'broadcasting', label: 'Đang phát sóng' },
+  { key: 'matched', label: 'Đã chốt' },
+  { key: 'fallback', label: 'Nhu cầu trống' },
+] as const;
+
+/**
+ * TRẠM DÂN SINH V3.0 — FINTECH NEO-MINIMAL BENTO CONTROL CENTER
+ * Directly follows the uxui1.jpg visual blueprint:
+ * - Outer frosted ceramic shell + slim left navigation rail + top global search bar
+ * - Holographic Virtual Security Card with Cobalt "Reveal details" button
+ * - 3 KPI cards with tabular-nums & % WoW deltas + 2 smooth pastel charts
+ * - Dispute Inbox card + Quick Action pill bar + Pill-filtered Activity Table with pure numeric pagination (5/10/20/50)
+ */
+export default function AdminBentoControlCenterPage() {
   const { pushToast } = useToast();
 
-  const [adminToken, setAdminToken] = useState<string>('demo-root-admin');
-  const [tokenInput, setTokenInput] = useState<string>('demo-root-admin');
+  const [adminToken, setAdminToken] = useState('demo-root-admin');
+  const [tokenDraft, setTokenDraft] = useState('demo-root-admin');
   const [showAuthModal, setShowAuthModal] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('sources');
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [section, setSection] = useState<AdminSection>('overview');
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [activityFilter, setActivityFilter] = useState<'all' | 'broadcasting' | 'matched' | 'fallback'>('all');
+
+  const [actorEmail, setActorEmail] = useState('root@tramdansinh.vn');
+  const [actorRole, setActorRole] = useState('root_admin');
+  const [dashboard, setDashboard] = useState<AdminBentoDashboardPayload | null>(null);
+  const [busyLabel, setBusyLabel] = useState<string | null>('Đang đồng bộ Fintech Bento Control Center...');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Unified countdown progress bar state for ALL admin operations
-  const [busyLabel, setBusyLabel] = useState<string | null>(null);
-  const [busyEstimateMs, setBusyEstimateMs] = useState<number>(2200);
+  // Modals: Inspect Dispatch, Quick Update Price Shield, Verify/Anchor Provider
+  const [inspectDispatch, setInspectDispatch] = useState<DispatchRecord | null>(null);
+  const [showShieldModal, setShowShieldModal] = useState(false);
+  const [shieldProv, setShieldProv] = useState('CT');
+  const [shieldCat, setShieldCat] = useState<DispatchCategoryId>('vehicle_rescue');
+  const [shieldLabel, setShieldLabel] = useState('Vá vỏ lưu động / Cứu hộ xe nội ô');
+  const [shieldMin, setShieldMin] = useState(50_000);
+  const [shieldMax, setShieldMax] = useState(180_000);
+  const [shieldUnit, setShieldUnit] = useState('VNĐ / lượt');
 
-  // Tab 1: Source Candidates & Quick-Import AI
-  const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [candidateSearch, setCandidateSearch] = useState('');
-  const [candidates, setCandidates] = useState<SourceCandidateRecord[]>([]);
-  const [importText, setImportText] = useState('');
-  const [importUrl, setImportUrl] = useState('');
-  const [importCat, setImportCat] = useState<StationCategoryId | ''>('');
-  const [inspectCandidate, setInspectCandidate] = useState<SourceCandidateRecord | null>(null);
-  const [rejectTarget, setRejectTarget] = useState<SourceCandidateRecord | null>(null);
-
-  // Tab 2: Map Pin Anchor Editor
-  const [stations, setStations] = useState<StationPublicRecord[]>([]);
-  const [stationSearch, setStationSearch] = useState('');
-  const [promotingCandidate, setPromotingCandidate] = useState<SourceCandidateRecord | null>(null);
-  const [selectedStation, setSelectedStation] = useState<StationPublicRecord | null>(null);
-  const [anchorName, setAnchorName] = useState('');
-  const [anchorCategory, setAnchorCategory] = useState<StationCategoryId>('vehicle_rescue');
-  const [anchorAddress, setAnchorAddress] = useState('');
-  const [anchorPhone, setAnchorPhone] = useState('0907888999');
+  const [editingProvider, setEditingProvider] = useState<ProviderPublicRecord | null>(null);
   const [anchorCoords, setAnchorCoords] = useState<{ lat: number; lng: number }>({
     lat: CAN_THO_CENTER.lat,
     lng: CAN_THO_CENTER.lng,
   });
   const [anchorRadiusKm, setAnchorRadiusKm] = useState(4);
-  const [anchorTier, setAnchorTier] = useState<'verified_anchor' | 'community_listed'>(
-    'verified_anchor',
-  );
-  const [anchorLateNight, setAnchorLateNight] = useState(true);
-  const [anchorOnDuty, setAnchorOnDuty] = useState(true);
-  const [anchorPriceMin, setAnchorPriceMin] = useState(50000);
-  const [anchorPriceMax, setAnchorPriceMax] = useState(250000);
-  const [anchorHours, setAnchorHours] = useState('24/7 (Trực chiến)');
 
-  // Tab 3: Demand Gap Radar
-  const [demandGaps, setDemandGaps] = useState<DemandGapHotspotRecord[]>([]);
-  const [gapSearch, setGapSearch] = useState('');
-
-  // Tab 4: Root Admin RBAC & Telemetry
-  const [telemetry, setTelemetry] = useState<{
-    totalStations: number;
-    tier1Stations: number;
-    tier2Stations: number;
-    hotMonitoringCount: number;
-    pendingCandidatesCount: number;
-    openUnmetDemandsCount: number;
-    pendingClaimsCount: number;
-  } | null>(null);
-  const [adminProfiles, setAdminProfiles] = useState<AdminProfileRecord[]>([]);
-  const [adminSearch, setAdminSearch] = useState('');
-  const [newAdminEmail, setNewAdminEmail] = useState('');
-  const [newAdminName, setNewAdminName] = useState('');
-  const [newAdminProvince, setNewAdminProvince] = useState('can-tho');
-  const [newAdminRole, setNewAdminRole] = useState<'local_admin' | 'root_admin'>('local_admin');
-
-  const notify = useCallback(
-    (msg: string) => {
-      setToastMsg(msg);
-      setErrorMsg(null);
-      pushToast({ tone: 'success', title: msg });
-    },
-    [pushToast],
-  );
-
-  const refreshAll = useCallback(async () => {
-    setBusyEstimateMs(1900);
-    setBusyLabel('Đang đồng bộ dữ liệu Quản trị RBAC & Bản đồ...');
-    try {
-      const [src, st, gaps, tel] = await Promise.all([
-        adminFetchSources(adminToken, statusFilter),
-        adminFetchStations(adminToken),
-        adminFetchDemandGaps(adminToken),
-        adminFetchTelemetry(adminToken),
-      ]);
-      setErrorMsg(null);
-      setCandidates(src);
-      setStations(st);
-      setDemandGaps(gaps);
-      setTelemetry(tel);
-
-      try {
-        const profiles = await rootFetchAdminProfiles(adminToken);
-        setAdminProfiles(profiles);
-      } catch {
-        setAdminProfiles([]);
+  const loadDashboard = useCallback(
+    async (showBanner = true) => {
+      if (showBanner) {
+        setBusyLabel('Đang đồng bộ KPI (+WoW), Sóng trực tiếp & Hộp thư Khiếu nại...');
       }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể tải dữ liệu Admin.');
-    } finally {
-      setBusyLabel(null);
-    }
-  }, [adminToken, statusFilter]);
+      try {
+        const res = await fetchAdminBentoDashboard(adminToken);
+        setActorEmail(res.actor.email);
+        setActorRole(res.actor.role);
+        setDashboard(res.dashboard);
+        setErrorMsg(null);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Không tải được dữ liệu Quản trị.');
+      } finally {
+        setBusyLabel(null);
+      }
+    },
+    [adminToken],
+  );
 
   useEffect(() => {
     let active = true;
     const run = async () => {
       if (!active) return;
-      await refreshAll();
+      await loadDashboard(false);
     };
     void run();
     return () => {
       active = false;
     };
-  }, [refreshAll]);
+  }, [loadDashboard]);
 
-  // Filtered + Paginated lists (EVERY list uses PaginationBar 5 / 10 / 20 / 50 pure numbers!)
-  const filteredCandidates = useMemo(() => {
-    const q = normalizeVi(candidateSearch);
-    if (!q) return candidates;
-    return candidates.filter((c) =>
-      normalizeVi(
-        `${c.display_name} ${c.address_text} ${c.ai_feedback_summary} ${CATEGORY_BY_ID[c.category].label}`,
-      ).includes(q),
+  // Filtered datasets + Pure-Numeric Pagination (5 / 10 / 20 / 50)
+  const filteredDispatches = useMemo(() => {
+    const rows = dashboard?.recentDispatches ?? [];
+    const q = normalizeVi(globalSearch);
+    return rows.filter((d) => {
+      if (
+        activityFilter === 'broadcasting' &&
+        d.status !== 'broadcasting_wave_1' &&
+        d.status !== 'broadcasting_wave_2'
+      ) {
+        return false;
+      }
+      if (
+        activityFilter === 'matched' &&
+        d.status !== 'matched' &&
+        d.status !== 'in_progress' &&
+        d.status !== 'completed'
+      ) {
+        return false;
+      }
+      if (activityFilter === 'fallback' && d.status !== 'fallback') return false;
+      if (!q) return true;
+      return normalizeVi(
+        `${d.clean_summary} ${d.id} ${CATEGORY_BY_ID[d.category].label} ${d.status}`,
+      ).includes(q);
+    });
+  }, [dashboard, globalSearch, activityFilter]);
+  const dispatchesPage = usePagination(filteredDispatches, 5);
+
+  const filteredProviders = useMemo(() => {
+    const rows = dashboard?.providers ?? [];
+    const q = normalizeVi(globalSearch);
+    if (!q) return rows;
+    return rows.filter((p) =>
+      normalizeVi(`${p.display_name} ${p.address_text} ${p.provider_type}`).includes(q),
     );
-  }, [candidates, candidateSearch]);
-  const candidatesPage = usePagination(filteredCandidates, 5);
+  }, [dashboard, globalSearch]);
+  const providersPage = usePagination(filteredProviders, 5);
 
-  const filteredStations = useMemo(() => {
-    const q = normalizeVi(stationSearch);
-    if (!q) return stations;
-    return stations.filter((s) =>
-      normalizeVi(`${s.display_name} ${s.address_text} ${CATEGORY_BY_ID[s.category].label}`).includes(
-        q,
-      ),
+  const filteredDisputes = useMemo(() => {
+    const rows = dashboard?.disputes ?? [];
+    const q = normalizeVi(globalSearch);
+    if (!q) return rows;
+    return rows.filter((d) =>
+      normalizeVi(`${d.type} ${d.provider_name ?? ''} ${JSON.stringify(d.details)}`).includes(q),
     );
-  }, [stations, stationSearch]);
-  const stationsPage = usePagination(filteredStations, 5);
-
-  const stationQuickOptions: SelectOption[] = useMemo(
-    () =>
-      stations.map((s) => ({
-        value: s.id,
-        label: s.display_name,
-        sublabel: `Trust ${s.trust_score}/100 • ${CATEGORY_BY_ID[s.category].shortLabel}`,
-        searchText: `${s.display_name} ${s.address_text}`,
-      })),
-    [stations],
-  );
+  }, [dashboard, globalSearch]);
+  const disputesPage = usePagination(filteredDisputes, 5);
 
   const filteredGaps = useMemo(() => {
-    const q = normalizeVi(gapSearch);
-    if (!q) return demandGaps;
-    return demandGaps.filter((g) =>
-      normalizeVi(`${g.ward_name} ${g.latest_need} ${CATEGORY_BY_ID[g.category].label}`).includes(q),
+    const rows = dashboard?.demandGaps ?? [];
+    const q = normalizeVi(globalSearch);
+    if (!q) return rows;
+    return rows.filter((g) =>
+      normalizeVi(`${g.raw_need} ${CATEGORY_BY_ID[g.category].label} ${g.province_code}`).includes(q),
     );
-  }, [demandGaps, gapSearch]);
+  }, [dashboard, globalSearch]);
   const gapsPage = usePagination(filteredGaps, 5);
 
-  const filteredAdmins = useMemo(() => {
-    const q = normalizeVi(adminSearch);
-    if (!q) return adminProfiles;
-    return adminProfiles.filter((a) =>
-      normalizeVi(`${a.full_name} ${a.email} ${a.role} ${a.assigned_province_slugs.join(' ')}`).includes(
-        q,
-      ),
+  const filteredShields = useMemo(() => {
+    const rows = dashboard?.priceShields ?? [];
+    const q = normalizeVi(globalSearch);
+    if (!q) return rows;
+    return rows.filter((s) =>
+      normalizeVi(`${s.service_label} ${s.province_code} ${CATEGORY_BY_ID[s.category].label}`).includes(q),
     );
-  }, [adminProfiles, adminSearch]);
-  const adminsPage = usePagination(filteredAdmins, 5);
+  }, [dashboard, globalSearch]);
+  const shieldsPage = usePagination(filteredShields, 5);
 
-  const handleQuickImport = async (e: FormEvent) => {
-    e.preventDefault();
-    setBusyEstimateMs(2800);
-    setBusyLabel('Gemini Flash đang bóc tách nguồn & đánh giá phản hồi tốt/xấu...');
-    setErrorMsg(null);
+  const handleVerifyProvider = async (prov: ProviderPublicRecord, isVerified: boolean) => {
+    setBusyLabel(`Đang ${isVerified ? 'duyệt CCCD & kích hoạt' : 'tạm ngưng'} ${prov.display_name}...`);
     try {
-      const created = await adminParseQuickImport(adminToken, {
-        rawText: importText,
-        sourceUrl: importUrl,
-        provinceSlug: 'can-tho',
-        hintCategory: importCat || undefined,
+      await adminVerifyProvider(adminToken, prov.id, {
+        isVerified,
+        verifyCccd: isVerified,
+        lat: editingProvider?.id === prov.id ? anchorCoords.lat : undefined,
+        lng: editingProvider?.id === prov.id ? anchorCoords.lng : undefined,
+        serviceRadiusMeters: editingProvider?.id === prov.id ? anchorRadiusKm * 1000 : undefined,
       });
-      setCandidates((prev) => [created, ...prev]);
-      candidatesPage.setPage(1);
-      setImportText('');
-      setImportUrl('');
-      notify(`Đã bóc tách AI nguồn "${created.display_name}" vào hàng đợi kiểm duyệt.`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Lỗi bóc tách Quick-Import.');
-    } finally {
-      setBusyLabel(null);
-    }
-  };
-
-  const handleCandidateAction = async (
-    id: string,
-    status: 'watching' | 'contacted' | 'rejected',
-  ) => {
-    setBusyEstimateMs(1500);
-    setBusyLabel('Đang cập nhật trạng thái nguồn kiểm duyệt...');
-    try {
-      await adminUpdateSourceStatus(adminToken, id, { status });
-      setRejectTarget(null);
-      notify(`Đã chuyển trạng thái nguồn sang "${status}".`);
-      await refreshAll();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Cập nhật thất bại.');
-      setBusyLabel(null);
-    }
-  };
-
-  const startPromoteOnMap = (c: SourceCandidateRecord) => {
-    setPromotingCandidate(c);
-    setSelectedStation(null);
-    setAnchorName(c.display_name);
-    setAnchorCategory(c.category);
-    setAnchorAddress(c.address_text || 'TP. Cần Thơ');
-    setAnchorCoords({ lat: c.lat, lng: c.lng });
-    setAnchorTier('verified_anchor');
-    setAnchorRadiusKm(4);
-    setActiveTab('anchor');
-  };
-
-  const startEditStationAnchor = (s: StationPublicRecord) => {
-    setPromotingCandidate(null);
-    setSelectedStation(s);
-    setAnchorName(s.display_name);
-    setAnchorCategory(s.category);
-    setAnchorAddress(s.address_text);
-    setAnchorCoords({ lat: s.lat, lng: s.lng });
-    setAnchorRadiusKm(Math.max(1, Math.round(s.service_radius_m / 1000)));
-    setAnchorTier(s.tier);
-    setAnchorLateNight(s.is_late_night);
-    setAnchorOnDuty(s.is_on_duty);
-    setAnchorPriceMin(s.price_min);
-    setAnchorPriceMax(s.price_max);
-    setAnchorHours(s.operating_hours?.label ?? '07:00 - 22:00');
-  };
-
-  const handleSaveAnchor = async (e: FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setBusyEstimateMs(2200);
-    setBusyLabel(
-      promotingCandidate
-        ? 'Đang mã hóa SĐT AES-256 & gắn Neo Trạm lên bản đồ...'
-        : 'Đang lưu cập nhật tọa độ Neo PostGIS...',
-    );
-    try {
-      if (promotingCandidate) {
-        const promoted = await adminPromoteSource(adminToken, promotingCandidate.id, {
-          displayName: anchorName,
-          category: anchorCategory,
-          tier: anchorTier,
-          anchorMode: anchorOnDuty ? 'on_duty_enabled' : 'fixed',
-          lat: anchorCoords.lat,
-          lng: anchorCoords.lng,
-          addressText: anchorAddress,
-          serviceRadiusMeters: anchorRadiusKm * 1000,
-          isLateNight: anchorLateNight,
-          isOnDuty: anchorOnDuty,
-          priceMin: anchorPriceMin,
-          priceMax: anchorPriceMax,
-          priceNote: '',
-          plainPhone: anchorPhone,
-          operatingHoursLabel: anchorHours,
-        });
-        setPromotingCandidate(null);
-        notify(`Đã duyệt & gắn Neo Trạm "${promoted.display_name}" lên bản đồ người dùng!`);
-      } else if (selectedStation) {
-        const updated = await adminUpdateStationAnchor(adminToken, selectedStation.id, {
-          lat: anchorCoords.lat,
-          lng: anchorCoords.lng,
-          serviceRadiusMeters: anchorRadiusKm * 1000,
-          tier: anchorTier,
-          anchorMode: anchorOnDuty ? 'on_duty_enabled' : 'fixed',
-          isLateNight: anchorLateNight,
-          isOnDuty: anchorOnDuty,
-          priceMin: anchorPriceMin,
-          priceMax: anchorPriceMax,
-          operatingHoursLabel: anchorHours,
-        });
-        notify(`Đã cập nhật Neo Trạm "${updated.display_name}" (${anchorRadiusKm}km).`);
-      }
-      await refreshAll();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Lưu tọa độ Neo thất bại.');
-      setBusyLabel(null);
-    }
-  };
-
-  const handleCreateGapTask = async (gap: DemandGapHotspotRecord) => {
-    setBusyEstimateMs(1600);
-    setBusyLabel(`Đang tạo nhiệm vụ tìm nguồn tại ${gap.ward_name}...`);
-    try {
-      await adminCreateDemandGapTask(adminToken, {
-        category: gap.category,
-        provinceSlug: gap.province_slug,
-        wardName: gap.ward_name,
-        lat: gap.center_lat,
-        lng: gap.center_lng,
-        note: `Thiếu Trạm Tầng 1 (${gap.demand_count} lượt tìm). Nhu cầu gần nhất: ${gap.latest_need}`,
+      setEditingProvider(null);
+      pushToast({
+        tone: 'success',
+        title: isVerified ? 'Đã duyệt CCCD & kích hoạt Trạm!' : 'Đã cập nhật trạng thái Trạm',
+        description: prov.display_name,
       });
-      notify(`Đã tạo nhiệm vụ tìm nguồn tại ${gap.ward_name} vào Tab 1!`);
-      await refreshAll();
+      await loadDashboard();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể tạo nhiệm vụ.');
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể duyệt đối tác.');
       setBusyLabel(null);
     }
   };
 
-  const handleUpsertAdmin = async (e: FormEvent) => {
+  const handleSavePriceShield = async (e: FormEvent) => {
     e.preventDefault();
-    setBusyEstimateMs(1800);
-    setBusyLabel('Đang lưu phân quyền RBAC trên Supabase...');
+    setBusyLabel('Đang cập nhật khung Khiên Giá địa phương...');
     try {
-      await rootUpsertAdminProfile(adminToken, {
-        email: newAdminEmail,
-        fullName: newAdminName,
-        role: newAdminRole,
-        assignedProvinceSlugs: newAdminRole === 'root_admin' ? ['*'] : [newAdminProvince],
-        isActive: true,
+      await adminUpsertPriceShield(adminToken, {
+        provinceCode: shieldProv,
+        category: shieldCat,
+        serviceLabel: shieldLabel,
+        minPriceVnd: shieldMin,
+        maxPriceVnd: shieldMax,
+        unitLabel: shieldUnit,
       });
-      setNewAdminEmail('');
-      setNewAdminName('');
-      notify('Đã cấp quyền Admin Địa bàn thành công.');
-      await refreshAll();
+      setShowShieldModal(false);
+      pushToast({ tone: 'success', title: 'Đã lưu Khiên Giá mới!' });
+      await loadDashboard();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Chỉ Root Admin mới được cấp quyền.');
+      setErrorMsg(err instanceof Error ? err.message : 'Lưu Khiên Giá thất bại.');
       setBusyLabel(null);
     }
   };
+
+  const handleResolveDispute = async (id: string) => {
+    setBusyLabel('Đang đánh dấu đã xử lý hồ sơ tranh chấp...');
+    try {
+      await adminUpdateDispute(adminToken, id, {
+        status: 'resolved',
+        resolutionNote: 'Admin đã xác minh và xử lý theo quy chuẩn Khiên Giá.',
+      });
+      pushToast({ tone: 'success', title: 'Đã đóng hồ sơ tranh chấp!' });
+      await loadDashboard();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không cập nhật được tranh chấp.');
+      setBusyLabel(null);
+    }
+  };
+
+  const handleResolveGap = async (id: string) => {
+    setBusyLabel('Đang đánh dấu đã phủ thợ điểm nóng Nhu cầu Trống...');
+    try {
+      await adminResolveDemandGap(adminToken, id);
+      pushToast({ tone: 'success', title: 'Đã đánh dấu hoàn tất điểm nóng!' });
+      await loadDashboard();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không cập nhật được điểm nóng.');
+      setBusyLabel(null);
+    }
+  };
+
+  const kpis = dashboard?.kpis;
 
   return (
-    <div className="min-h-[100dvh] pb-16">
-      <AppHeader active="admin" subtitle="Cổng Quản Trị Admin & Root Admin (RBAC)" />
+    <div className="min-h-[100dvh] px-2.5 py-3 sm:px-4 sm:py-5">
+      {/* OUTER FROSTED CERAMIC WINDOW SHELL (exact uxui1.jpg frame!) */}
+      <div className="bento-shell mx-auto flex min-h-[calc(100dvh-2.5rem)] max-w-[1380px] flex-col overflow-hidden rounded-[28px] lg:flex-row">
+        {/* LEFT FIXED SLIM SIDEBAR RAIL (exact uxui1.jpg architecture!) */}
+        <aside className="flex shrink-0 flex-col border-b border-bento-border/80 bg-white/50 p-4 lg:w-[232px] lg:border-b-0 lg:border-r">
+          <Link href="/" className="mb-5 flex items-center gap-2.5 px-2">
+            <div className="btn-cobalt flex h-9 w-9 items-center justify-center rounded-xl">
+              <Radio className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="text-sm font-black tracking-tight text-slate-950">Trạm Dân Sinh</div>
+              <div className="text-[10px] font-bold text-slate-400">V3.0 Control Center</div>
+            </div>
+          </Link>
 
-      <main className="mx-auto max-w-6xl space-y-5 px-3 pt-4 sm:px-4">
-        {/* Admin Sub-Bar: RBAC Auth Button + Refresh + 4 Luminous Pill Tabs */}
-        <section className="glass-panel space-y-3 rounded-[28px] p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <span className="icon-orb-violet flex h-9 w-9 items-center justify-center rounded-full">
-                <Shield className="h-4 w-4 text-luminous-violet" />
-              </span>
-              <div>
-                <h1 className="text-base font-black tracking-tight text-slate-950">
-                  Trung Tâm Điều Phối &amp; Nuôi Nguồn Trạm
-                </h1>
-                <p className="text-[11px] font-semibold text-slate-500">
-                  Phân quyền RBAC • Nghị định 13/2023/NĐ-CP • PostGIS Anchor
-                </p>
-              </div>
+          <nav className="flex gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
+            {SIDEBAR_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = section === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  data-testid={`admin-nav-${item.key}`}
+                  onClick={() => setSection(item.key)}
+                  className={`relative flex shrink-0 items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-left text-xs font-bold transition ${
+                    active
+                      ? 'bg-white text-fintech-cobalt-deep shadow-bento-card ring-1 ring-bento-border'
+                      : 'text-slate-600 hover:bg-white/60 hover:text-slate-950'
+                  }`}
+                >
+                  {active && (
+                    <span className="hidden h-5 w-1 rounded-full bg-fintech-cobalt lg:absolute lg:left-0 lg:block" />
+                  )}
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      active ? 'text-fintech-cobalt' : 'text-slate-400'
+                    }`}
+                  />
+                  <span>{item.label}</span>
+                  {item.key === 'disputes' && (kpis?.openDisputes ?? 0) > 0 && (
+                    <span className="ml-auto rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-black tabular-nums text-rose-700">
+                      {kpis?.openDisputes}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="mt-auto hidden pt-6 lg:block">
+            <Link
+              href="/"
+              className="btn-ceramic flex w-full items-center justify-center gap-1.5 rounded-2xl py-2.5 text-xs font-bold"
+            >
+              ← Giao diện Người dân
+            </Link>
+          </div>
+        </aside>
+
+        {/* RIGHT MAIN CONTENT WORKSPACE */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* TOP GLOBAL SEARCH BAR & STATUS HEADER (exact uxui1.jpg top bar!) */}
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-bento-border/70 bg-white/40 px-4 py-3.5 sm:px-6">
+            <div className="relative min-w-[220px] flex-1 max-w-md">
+              <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={globalSearch}
+                onChange={(e) => {
+                  setGlobalSearch(e.target.value);
+                  dispatchesPage.setPage(1);
+                  providersPage.setPage(1);
+                  disputesPage.setPage(1);
+                  gapsPage.setPage(1);
+                }}
+                placeholder="Tìm nhanh phiên phát sóng, thợ, Khiên Giá hoặc tranh chấp..."
+                className="bento-input w-full rounded-full py-2.5 pl-10 pr-10 text-xs font-medium"
+              />
+              <Sparkles className="pointer-events-none absolute right-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fintech-cobalt" />
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setSection('disputes')}
+                aria-label="Hộp thư Khiếu nại"
+                className="bento-circle-btn relative flex h-9 w-9 items-center justify-center rounded-full"
+              >
+                <Bell className="h-4 w-4 text-amber-500" />
+                {(kpis?.openDisputes ?? 0) > 0 && (
+                  <span className="absolute -right-0.5 -top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-rose-500 text-[9px] font-black text-white">
+                    {kpis?.openDisputes}
+                  </span>
+                )}
+              </button>
+
               <button
                 type="button"
                 onClick={() => setShowAuthModal(true)}
-                className="btn-luminous-pearl inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-extrabold"
+                className="bento-card hidden items-center gap-2 rounded-full px-3.5 py-1.5 text-left sm:flex"
               >
-                <KeyRound className="h-3.5 w-3.5 text-amber-600" />
-                Phiên RBAC ({adminToken ? 'Đã kết nối' : 'Chưa nhập'})
+                <div className="text-right">
+                  <div className="text-[11px] font-extrabold text-slate-950">{actorRole}</div>
+                  <div className="text-[10px] font-medium text-slate-500">{actorEmail}</div>
+                </div>
+                <span className="btn-cobalt flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-black">
+                  AD
+                </span>
               </button>
+
               <button
                 type="button"
-                onClick={() => void refreshAll()}
-                aria-label="Làm mới dữ liệu"
-                className="btn-luminous-aqua inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-extrabold"
+                onClick={() => void loadDashboard()}
+                aria-label="Đồng bộ dữ liệu"
+                className="bento-circle-btn flex h-9 w-9 items-center justify-center rounded-full"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${busyLabel ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline">Đồng bộ</span>
+                <RefreshCw className={`h-4 w-4 ${busyLabel ? 'animate-spin text-fintech-cobalt' : ''}`} />
               </button>
             </div>
-          </div>
+          </header>
 
-          <div className="flex gap-2 overflow-x-auto pb-0.5 text-xs font-extrabold">
-            {(
-              [
-                ['sources', '1. Hàng đợi & Quick-Import AI'],
-                ['anchor', '2. Bản đồ Gắn Neo Trạm'],
-                ['gaps', '3. Nhu cầu Trống (Gap Radar)'],
-                ['root', '4. Quản trị Root Admin'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                data-testid={`admin-tab-${key}`}
-                onClick={() => setActiveTab(key)}
-                className={`shrink-0 rounded-full px-4 py-2 transition ${
-                  activeTab === key ? 'btn-luminous-violet' : 'btn-luminous-pearl'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {/* Global Countdown Progress Bar for ALL Admin Operations */}
-        <CountdownProgressBar
-          active={Boolean(busyLabel)}
-          estimatedMs={busyEstimateMs}
-          label={busyLabel ?? 'Đang xử lý...'}
-          sublabel="Hệ thống đang đồng bộ dữ liệu bảo mật qua Fastify API & Supabase PostGIS"
-        />
-
-        {toastMsg && (
-          <div className="glass-row flex items-center gap-2 rounded-2xl border-teal-200 bg-teal-50/85 px-4 py-3 text-xs font-extrabold text-teal-900">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-teal-600" /> {toastMsg}
-          </div>
-        )}
-        {errorMsg && (
-          <div className="glass-row flex items-center gap-2 rounded-2xl border-rose-200 bg-rose-50/90 px-4 py-3 text-xs font-extrabold text-rose-800">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" /> {errorMsg}
-          </div>
-        )}
-
-        {/* TAB 1: SOURCE CANDIDATES QUEUE & QUICK-IMPORT AI */}
-        {activeTab === 'sources' && (
-          <div className="grid gap-5 lg:grid-cols-[370px_1fr]">
-            <form
-              onSubmit={(e) => void handleQuickImport(e)}
-              className="glass-panel h-fit space-y-3 rounded-[28px] p-5"
-            >
-              <h2 className="flex items-center gap-2 text-sm font-black text-slate-950">
-                <span className="icon-orb-violet flex h-8 w-8 items-center justify-center rounded-full">
-                  <ClipboardPaste className="h-4 w-4 text-luminous-violet" />
-                </span>
-                Admin Quick-Import AI (Nghị định 13)
-              </h2>
-              <p className="text-[11px] font-medium leading-relaxed text-slate-600">
-                Dán nội dung bài đăng/đánh giá công khai từ Facebook/Google — Gemini Flash tự bóc
-                tách tên tiệm, danh mục và tóm tắt phản hồi tốt/xấu vào hàng đợi kiểm duyệt.
-              </p>
-              <textarea
-                required
-                minLength={10}
-                rows={4}
-                data-testid="quick-import-textarea"
-                value={importText}
-                onChange={(e) => setImportText(e.target.value)}
-                placeholder="Dán nội dung nguồn công khai (VD: Tiệm sửa xe Minh Tuấn 0907555666 đường 3/2 Cần Thơ, mọi người khen làm nhanh đúng giá)..."
-                className="glass-input w-full rounded-2xl p-3 text-xs font-medium"
-              />
-              <input
-                value={importUrl}
-                onChange={(e) => setImportUrl(e.target.value)}
-                placeholder="Link nguồn tham khảo (tùy chọn)"
-                className="glass-input w-full rounded-2xl px-3.5 py-2.5 text-xs font-medium"
-              />
-              <SearchableSelect
-                value={importCat}
-                onChange={(v) => setImportCat(v as StationCategoryId | '')}
-                options={QUICK_IMPORT_CATEGORY_OPTIONS}
-                searchPlaceholder="Tìm nhanh danh mục..."
-                ariaLabel="Chọn danh mục gợi ý"
-              />
-              <button
-                type="submit"
-                data-testid="quick-import-submit"
-                disabled={Boolean(busyLabel)}
-                className="btn-luminous-violet flex w-full items-center justify-center gap-1.5 rounded-full py-2.5 text-xs font-extrabold disabled:opacity-60"
-              >
-                <Sparkles className="h-4 w-4" />
-                Bóc tách AI &amp; Thêm vào Hàng đợi
-              </button>
-            </form>
-
-            <div className="space-y-3.5">
-              {/* Filter Bar: Quick Search + Searchable Status Selector */}
-              <div className="glass-card flex flex-col gap-2.5 rounded-[22px] p-3.5 sm:flex-row sm:items-center">
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-luminous-violet" />
-                  <input
-                    type="text"
-                    value={candidateSearch}
-                    onChange={(e) => {
-                      setCandidateSearch(e.target.value);
-                      candidatesPage.setPage(1);
-                    }}
-                    placeholder="Tìm nhanh nguồn theo tên, địa chỉ, tóm tắt AI..."
-                    className="glass-input w-full rounded-full py-2 pl-10 pr-4 text-xs font-semibold"
-                  />
-                </div>
-                <div className="w-full sm:w-52">
-                  <SearchableSelect
-                    value={statusFilter}
-                    onChange={(val) => {
-                      setStatusFilter(val);
-                      candidatesPage.setPage(1);
-                    }}
-                    options={STATUS_FILTER_OPTIONS}
-                    size="sm"
-                    searchPlaceholder="Tìm trạng thái..."
-                    ariaLabel="Lọc trạng thái hàng đợi"
-                  />
-                </div>
-              </div>
-
-              {filteredCandidates.length === 0 ? (
-                <div className="glass-card rounded-[24px] p-6 text-center text-xs font-bold text-slate-600">
-                  Không có nguồn nào khớp bộ lọc hiện tại.
-                </div>
-              ) : (
-                <>
-                  <div className="space-y-3">
-                    {candidatesPage.pageItems.map((c) => (
-                      <article
-                        key={c.id}
-                        data-testid="source-candidate-card"
-                        className="glass-card rounded-[24px] p-4"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-extrabold">
-                              <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-violet-900">
-                                {CATEGORY_BY_ID[c.category].shortLabel}
-                              </span>
-                              <span className="rounded-full bg-teal-100 px-2.5 py-0.5 text-teal-900">
-                                {c.source_type}
-                              </span>
-                              <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900">
-                                {c.status}
-                              </span>
-                            </div>
-                            <h3 className="mt-1.5 text-sm font-black text-slate-950">
-                              {c.display_name}
-                            </h3>
-                            <p className="text-xs font-medium text-slate-600">
-                              {c.address_text} • SĐT: {c.phone_masked}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-2 text-xs font-extrabold">
-                            <span className="rounded-full bg-teal-50 px-2.5 py-1 text-teal-700">
-                              +{c.feedback_positive_count} khen
-                            </span>
-                            <span className="rounded-full bg-rose-50 px-2.5 py-1 text-rose-700">
-                              -{c.feedback_negative_count} chê
-                            </span>
-                          </div>
-                        </div>
-
-                        <p className="glass-row mt-2.5 rounded-2xl p-3 text-xs text-slate-700">
-                          <strong className="text-slate-950">AI tóm tắt:</strong>{' '}
-                          {c.ai_feedback_summary}
-                        </p>
-
-                        <div className="mt-3 flex flex-wrap gap-2 text-xs font-extrabold">
-                          <button
-                            type="button"
-                            data-testid="promote-candidate-btn"
-                            onClick={() => startPromoteOnMap(c)}
-                            className="btn-luminous-aqua rounded-full px-3.5 py-1.5"
-                          >
-                            Duyệt &amp; Gắn Neo trên Map →
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleCandidateAction(c.id, 'watching')}
-                            className="btn-luminous-pearl rounded-full px-3.5 py-1.5"
-                          >
-                            Theo dõi thêm
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleCandidateAction(c.id, 'contacted')}
-                            className="btn-luminous-pearl rounded-full px-3.5 py-1.5 text-luminous-violet"
-                          >
-                            Đã liên hệ liên kết
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setInspectCandidate(c)}
-                            className="btn-luminous-pearl inline-flex items-center gap-1 rounded-full px-3 py-1.5"
-                          >
-                            <Eye className="h-3.5 w-3.5" /> Chi tiết
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setRejectTarget(c)}
-                            className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50/90 px-3 py-1.5 text-rose-700 hover:bg-rose-100"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" /> Loại bỏ
-                          </button>
-                        </div>
-                      </article>
-                    ))}
-                  </div>
-
-                  <PaginationBar
-                    totalItems={candidatesPage.totalItems}
-                    page={candidatesPage.page}
-                    pageSize={candidatesPage.pageSize}
-                    onPageChange={candidatesPage.setPage}
-                    onPageSizeChange={candidatesPage.setPageSize}
-                  />
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 2: INTERACTIVE MAPLIBRE ANCHOR PIN EDITOR */}
-        {activeTab === 'anchor' && (
-          <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr]">
-            <div className="space-y-3.5">
-              <div className="banner-iridescent rounded-[22px] px-4 py-3 text-xs font-extrabold text-slate-900">
-                Click trực tiếp lên bản đồ hoặc kéo thả ghim tím để gắn tọa độ Neo PostGIS chính xác
-                ({anchorCoords.lat.toFixed(5)}, {anchorCoords.lng.toFixed(5)}).
-              </div>
-
-              <StationsMap
-                center={anchorCoords}
-                stations={stations}
-                anchorPickMode
-                pickedCoords={anchorCoords}
-                onPickCoords={(c) => setAnchorCoords(c)}
-                onSelectStation={(st) => startEditStationAnchor(st)}
-                heightClass="h-[380px]"
-              />
-
-              {/* Paginated Station Selector List (5 / 10 / 20 / 50 pure numbers) */}
-              <div className="glass-panel space-y-3 rounded-[24px] p-4">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-xs font-black text-slate-900">
-                    Chọn nhanh Trạm hiện có để tinh chỉnh Neo ({filteredStations.length}):
-                  </p>
-                  <div className="w-full sm:w-56">
-                    <SearchableSelect
-                      value={selectedStation?.id ?? ''}
-                      onChange={(id) => {
-                        const found = stations.find((s) => s.id === id);
-                        if (found) startEditStationAnchor(found);
-                      }}
-                      options={stationQuickOptions}
-                      placeholder="Chọn nhanh Trạm..."
-                      searchPlaceholder="Gõ tên Trạm..."
-                      size="sm"
-                      ariaLabel="Chọn nhanh Trạm để gắn Neo"
-                    />
-                  </div>
-                </div>
-
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-luminous-violet" />
-                  <input
-                    type="text"
-                    value={stationSearch}
-                    onChange={(e) => {
-                      setStationSearch(e.target.value);
-                      stationsPage.setPage(1);
-                    }}
-                    placeholder="Lọc danh sách Trạm theo tên, địa chỉ..."
-                    className="glass-input w-full rounded-full py-1.5 pl-9 pr-3 text-xs font-semibold"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  {stationsPage.pageItems.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => startEditStationAnchor(s)}
-                      className={`glass-row flex w-full items-center justify-between gap-2 rounded-full px-3.5 py-2 text-left text-xs transition ${
-                        selectedStation?.id === s.id
-                          ? 'ring-2 ring-luminous-violet'
-                          : 'hover:bg-white/95'
-                      }`}
-                    >
-                      <span className="truncate font-extrabold text-slate-950">
-                        {s.display_name}
-                      </span>
-                      <span className="shrink-0 rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-black tabular-nums text-teal-800">
-                        Trust {s.trust_score}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-
-                <PaginationBar
-                  totalItems={stationsPage.totalItems}
-                  page={stationsPage.page}
-                  pageSize={stationsPage.pageSize}
-                  onPageChange={stationsPage.setPage}
-                  onPageSizeChange={stationsPage.setPageSize}
-                />
-              </div>
-            </div>
-
-            <form
-              onSubmit={(e) => void handleSaveAnchor(e)}
-              className="glass-panel h-fit space-y-3 rounded-[28px] p-5 text-xs"
-            >
-              <h2 className="flex items-center gap-2 text-sm font-black text-slate-950">
-                <span className="icon-orb-violet flex h-8 w-8 items-center justify-center rounded-full">
-                  <MapPin className="h-4 w-4 text-luminous-violet" />
-                </span>
-                {promotingCandidate
-                  ? `Duyệt & Gắn Neo: ${promotingCandidate.display_name}`
-                  : selectedStation
-                    ? `Cập nhật Neo: ${selectedStation.display_name}`
-                    : 'Chọn 1 nguồn ở Tab 1 hoặc 1 Trạm bên trái'}
-              </h2>
-
-              <input
-                required
-                value={anchorName}
-                onChange={(e) => setAnchorName(e.target.value)}
-                placeholder="Tên hiển thị của Trạm"
-                className="glass-input w-full rounded-2xl px-3.5 py-2.5 font-semibold"
-              />
-
-              <SearchableSelect
-                value={anchorCategory}
-                onChange={(v) => setAnchorCategory(v as StationCategoryId)}
-                options={ANCHOR_CATEGORY_OPTIONS}
-                searchPlaceholder="Tìm nhanh nhóm dịch vụ..."
-                ariaLabel="Chọn nhóm dịch vụ của Trạm"
-              />
-
-              <input
-                required
-                value={anchorAddress}
-                onChange={(e) => setAnchorAddress(e.target.value)}
-                placeholder="Địa chỉ thực tế"
-                className="glass-input w-full rounded-2xl px-3.5 py-2.5 font-semibold"
-              />
-
-              {promotingCandidate && (
-                <input
-                  required
-                  value={anchorPhone}
-                  onChange={(e) => setAnchorPhone(e.target.value)}
-                  placeholder="SĐT Trạm (sẽ mã hóa AES-256-GCM)"
-                  className="glass-input w-full rounded-2xl px-3.5 py-2.5 font-semibold"
-                />
-              )}
-
-              <div className="glass-row rounded-2xl p-3">
-                <label className="font-extrabold text-slate-800">
-                  Bán kính phục vụ Neo: <span className="text-luminous-violet">{anchorRadiusKm} km</span>
-                </label>
-                <input
-                  type="range"
-                  min={1}
-                  max={15}
-                  value={anchorRadiusKm}
-                  onChange={(e) => setAnchorRadiusKm(Number(e.target.value))}
-                  className="mt-1.5 w-full accent-violet-600"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <input
-                  type="number"
-                  value={anchorPriceMin}
-                  onChange={(e) => setAnchorPriceMin(Number(e.target.value))}
-                  placeholder="Giá thấp nhất"
-                  className="glass-input rounded-2xl px-3.5 py-2.5 font-semibold tabular-nums"
-                />
-                <input
-                  type="number"
-                  value={anchorPriceMax}
-                  onChange={(e) => setAnchorPriceMax(Number(e.target.value))}
-                  placeholder="Giá cao nhất"
-                  className="glass-input rounded-2xl px-3.5 py-2.5 font-semibold tabular-nums"
-                />
-              </div>
-
-              <input
-                value={anchorHours}
-                onChange={(e) => setAnchorHours(e.target.value)}
-                placeholder="Giờ hoạt động (VD: 24/7 hoặc 07:00 - 22:00)"
-                className="glass-input w-full rounded-2xl px-3.5 py-2.5 font-semibold"
-              />
-
-              <div className="flex flex-wrap gap-3 pt-1 font-extrabold text-slate-800">
-                <label className="glass-row inline-flex cursor-pointer items-center gap-2 rounded-full px-3 py-1.5">
-                  <input
-                    type="checkbox"
-                    checked={anchorTier === 'verified_anchor'}
-                    onChange={(e) =>
-                      setAnchorTier(e.target.checked ? 'verified_anchor' : 'community_listed')
-                    }
-                    className="accent-teal-600"
-                  />
-                  Tầng 1 (Xác thực)
-                </label>
-                <label className="glass-row inline-flex cursor-pointer items-center gap-2 rounded-full px-3 py-1.5">
-                  <input
-                    type="checkbox"
-                    checked={anchorLateNight}
-                    onChange={(e) => setAnchorLateNight(e.target.checked)}
-                    className="accent-violet-600"
-                  />
-                  Mở khuya
-                </label>
-                <label className="glass-row inline-flex cursor-pointer items-center gap-2 rounded-full px-3 py-1.5">
-                  <input
-                    type="checkbox"
-                    checked={anchorOnDuty}
-                    onChange={(e) => setAnchorOnDuty(e.target.checked)}
-                    className="accent-teal-600"
-                  />
-                  Bật Trực chiến
-                </label>
-              </div>
-
-              <button
-                type="submit"
-                data-testid="save-anchor-btn"
-                disabled={(!promotingCandidate && !selectedStation) || Boolean(busyLabel)}
-                className="btn-luminous-aqua w-full rounded-full py-3 font-extrabold disabled:opacity-50"
-              >
-                {promotingCandidate ? 'Duyệt & Xuất Bản Trạm Ngay' : 'Lưu Cập Nhật Neo Trạm'}
-              </button>
-            </form>
-          </div>
-        )}
-
-        {/* TAB 3: DEMAND GAP RADAR (Paginated 5/10/20/50 pure numbers) */}
-        {activeTab === 'gaps' && (
-          <div className="space-y-4">
-            <StationsMap
-              center={{ lat: CAN_THO_CENTER.lat, lng: CAN_THO_CENTER.lng }}
-              stations={stations}
-              demandGaps={demandGaps}
-              heightClass="h-80"
+          {/* WORKSPACE BODY */}
+          <main className="flex-1 space-y-5 p-4 sm:p-6">
+            <CountdownProgressBar
+              active={Boolean(busyLabel)}
+              estimatedMs={1900}
+              label={busyLabel ?? 'Đang xử lý...'}
             />
 
-            <div className="glass-card flex flex-col gap-2.5 rounded-[22px] p-3.5 sm:flex-row sm:items-center sm:justify-between">
-              <h2 className="text-sm font-black text-slate-950">
-                Điểm nóng Nhu cầu Trống ({filteredGaps.length})
-              </h2>
-              <div className="relative w-full sm:w-64">
-                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-luminous-violet" />
-                <input
-                  type="text"
-                  value={gapSearch}
-                  onChange={(e) => {
-                    setGapSearch(e.target.value);
-                    gapsPage.setPage(1);
-                  }}
-                  placeholder="Tìm nhanh phường, nhu cầu..."
-                  className="glass-input w-full rounded-full py-1.5 pl-10 pr-4 text-xs font-semibold"
-                />
-              </div>
-            </div>
-
-            <div className="grid gap-3.5 md:grid-cols-2">
-              {gapsPage.pageItems.map((gap) => (
-                <div
-                  key={gap.id}
-                  data-testid="demand-gap-card"
-                  className="glass-card rounded-[24px] p-4 ring-1 ring-pink-300/70"
-                >
-                  <span className="inline-flex items-center gap-1 rounded-full bg-pink-100 px-3 py-1 text-[11px] font-extrabold text-pink-800">
-                    <Flame className="h-3.5 w-3.5" /> {gap.demand_count} lượt thiếu Tầng 1
-                  </span>
-                  <h3 className="mt-2 text-sm font-black text-slate-950">
-                    {CATEGORY_BY_ID[gap.category].label} — {gap.ward_name}
-                  </h3>
-                  <p className="mt-1.5 text-xs font-medium text-slate-600">
-                    <strong className="text-slate-900">Yêu cầu mới nhất:</strong> &ldquo;
-                    {gap.latest_need}&rdquo;
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void handleCreateGapTask(gap)}
-                    className="btn-luminous-violet mt-3 inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-extrabold"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Tạo nhiệm vụ tìm nguồn (Tab 1)
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            <PaginationBar
-              totalItems={gapsPage.totalItems}
-              page={gapsPage.page}
-              pageSize={gapsPage.pageSize}
-              onPageChange={gapsPage.setPage}
-              onPageSizeChange={gapsPage.setPageSize}
-            />
-          </div>
-        )}
-
-        {/* TAB 4: ROOT ADMIN GOVERNANCE & TELEMETRY */}
-        {activeTab === 'root' && (
-          <div className="space-y-5">
-            {telemetry && (
-              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
-                <div className="glass-card flex flex-col items-center justify-center rounded-[24px] p-4 text-center">
-                  <LuminousRing
-                    value={telemetry.tier1Stations}
-                    max={Math.max(1, telemetry.totalStations)}
-                    size={76}
-                    strokeWidth={6.5}
-                    centerLabel={`${telemetry.tier1Stations}/${telemetry.totalStations}`}
-                    subLabel="Tầng 1"
-                  />
-                  <div className="mt-2 text-[11px] font-extrabold text-teal-800">
-                    Trạm Xác Thực
-                  </div>
-                </div>
-
-                {[
-                  ['Điểm Tầng 2 (Tham khảo)', telemetry.tier2Stations, 'text-amber-600'],
-                  ['Cảnh báo Theo dõi Hot', telemetry.hotMonitoringCount, 'text-pink-600'],
-                  ['Điểm Nhu cầu Trống', telemetry.openUnmetDemandsCount, 'text-luminous-violet'],
-                ].map(([label, val, color]) => (
-                  <div
-                    key={String(label)}
-                    className="glass-card flex flex-col justify-center rounded-[24px] p-4"
-                  >
-                    <div className="text-[11px] font-extrabold text-slate-500">{label}</div>
-                    <div className={`mt-1.5 text-3xl font-black tabular-nums ${color}`}>{val}</div>
-                  </div>
-                ))}
+            {errorMsg && (
+              <div className="bento-card flex items-center gap-2 rounded-2xl border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-800">
+                <AlertTriangle className="h-4 w-4 shrink-0" /> {errorMsg}
               </div>
             )}
 
-            <div className="grid gap-5 lg:grid-cols-[370px_1fr]">
-              <form
-                onSubmit={(e) => void handleUpsertAdmin(e)}
-                className="glass-panel h-fit space-y-3 rounded-[28px] p-5 text-xs"
-              >
-                <h2 className="flex items-center gap-2 text-sm font-black text-slate-950">
-                  <span className="icon-orb-aqua flex h-8 w-8 items-center justify-center rounded-full">
-                    <Users className="h-4 w-4 text-teal-700" />
-                  </span>
-                  Cấp quyền Admin Địa bàn (Root Only)
-                </h2>
-                <input
-                  required
-                  type="email"
-                  value={newAdminEmail}
-                  onChange={(e) => setNewAdminEmail(e.target.value)}
-                  placeholder="Email tài khoản Supabase Auth"
-                  className="glass-input w-full rounded-2xl px-3.5 py-2.5 font-semibold"
-                />
-                <input
-                  required
-                  value={newAdminName}
-                  onChange={(e) => setNewAdminName(e.target.value)}
-                  placeholder="Họ tên Admin Địa bàn"
-                  className="glass-input w-full rounded-2xl px-3.5 py-2.5 font-semibold"
-                />
-                <SearchableSelect
-                  value={newAdminRole}
-                  onChange={(v) => setNewAdminRole(v as 'local_admin' | 'root_admin')}
-                  options={ROLE_OPTIONS}
-                  searchPlaceholder="Tìm nhanh vai trò..."
-                  ariaLabel="Chọn vai trò RBAC"
-                />
-                {newAdminRole === 'local_admin' && (
-                  <SearchableSelect
-                    value={newAdminProvince}
-                    onChange={setNewAdminProvince}
-                    options={PROVINCE_OPTIONS}
-                    searchPlaceholder="Tìm nhanh 34 tỉnh/thành..."
-                    ariaLabel="Chọn tỉnh/thành phụ trách"
-                  />
-                )}
-                <button
-                  type="submit"
-                  disabled={Boolean(busyLabel)}
-                  className="btn-luminous-violet w-full rounded-full py-2.5 font-extrabold disabled:opacity-60"
-                >
-                  Lưu phân quyền RBAC
-                </button>
-              </form>
+            {/* ================= 1. OVERVIEW FINTECH BENTO-GRID (EXACT uxui1.jpg!) ================= */}
+            {section === 'overview' && dashboard && kpis && (
+              <div className="grid gap-5 xl:grid-cols-[360px_1fr]">
+                {/* LEFT COLUMN: Holographic Virtual Status Card + 4 Category Mini-Cards + Dispute Inbox */}
+                <div className="space-y-4">
+                  {/* Signature Holographic Virtual Card -> Reveal Details */}
+                  <div className="bento-virtual-card rounded-[24px] p-5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-extrabold text-slate-700">
+                        Zero-Trust Radar Shield
+                      </span>
+                      <span className="rounded-full bg-white/85 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-700">
+                        9/9 RLS Active
+                      </span>
+                    </div>
 
-              <div className="glass-panel space-y-3.5 rounded-[28px] p-5">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <h3 className="text-sm font-black text-slate-950">
-                    Danh sách Quản trị viên ({filteredAdmins.length})
-                  </h3>
-                  <div className="relative w-full sm:w-56">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-luminous-violet" />
-                    <input
-                      type="text"
-                      value={adminSearch}
-                      onChange={(e) => {
-                        setAdminSearch(e.target.value);
-                        adminsPage.setPage(1);
-                      }}
-                      placeholder="Tìm nhanh Admin..."
-                      className="glass-input w-full rounded-full py-1.5 pl-9 pr-3 text-xs font-semibold"
-                    />
+                    <div className="mt-5 flex items-center gap-3">
+                      <div className="flex h-9 w-11 items-center justify-center rounded-xl border border-white/90 bg-gradient-to-br from-slate-200 via-white to-slate-300 shadow-inner">
+                        <div className="h-4 w-6 rounded border border-slate-400/40" />
+                      </div>
+                      <div className="font-mono text-xl font-black tracking-wider tabular-nums text-slate-900">
+                        TRAMDS •••• {kpis.verifiedProviders}
+                      </div>
+                    </div>
+
+                    <div className="mt-6 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] font-bold text-slate-500">
+                          Sẵn sàng phát sóng 30s
+                        </div>
+                        <div className="text-xs font-extrabold text-slate-900">
+                          Đã chặn {kpis.botBlocks24h} bot / 24h
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="admin-reveal-security-btn"
+                        onClick={() => setSection('security')}
+                        className="btn-cobalt inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-extrabold"
+                      >
+                        <Eye className="h-3.5 w-3.5" /> Reveal details
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 4 Compact Category Mini-Tiles (mirroring the 4 mini-cards under Virtual Card in uxui1.jpg) */}
+                  <div className="grid grid-cols-4 gap-2">
+                    {DISPATCH_CATEGORIES.slice(0, 4).map((cat, idx) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setSection('price_shields')}
+                        className="bento-card flex flex-col items-start justify-between rounded-2xl p-2.5 text-left transition hover:-translate-y-0.5"
+                        style={{
+                          background:
+                            idx === 0
+                              ? 'linear-gradient(145deg,#ffffff,#eff6ff)'
+                              : idx === 1
+                                ? 'linear-gradient(145deg,#ffffff,#ecfdf5)'
+                                : idx === 2
+                                  ? 'linear-gradient(145deg,#ffffff,#faf5ff)'
+                                  : 'linear-gradient(145deg,#ffffff,#fff1f2)',
+                        }}
+                      >
+                        <span className="text-[10px] font-black text-slate-900 line-clamp-1">
+                          {cat.shortLabel}
+                        </span>
+                        <span className="mt-2 text-[10px] font-extrabold tabular-nums text-fintech-cobalt-deep">
+                          {Math.round(cat.defaultShieldMinVnd / 1000)}k+
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Dispute Inbox Card (exact bottom-left widget from uxui1.jpg!) */}
+                  <div className="bento-card rounded-[24px] p-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-black text-slate-950">Dispute inbox</h3>
+                      <button
+                        type="button"
+                        onClick={() => setSection('disputes')}
+                        className="text-[11px] font-bold text-fintech-cobalt-deep hover:underline"
+                      >
+                        Xem tất cả
+                      </button>
+                    </div>
+                    <p className="mt-1 text-[11px] font-medium text-slate-500">
+                      Tự động mở khi người dân báo thu sai giá hoặc hệ thống chặn bot.
+                    </p>
+
+                    <div className="mt-3 space-y-2">
+                      {dashboard.disputes.slice(0, 3).map((d) => (
+                        <div
+                          key={d.id}
+                          className="bento-subcard flex items-center justify-between gap-2 rounded-2xl px-3 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-extrabold text-slate-900">
+                              {d.type === 'price_dispute'
+                                ? d.provider_name || 'Khiếu nại sai giá'
+                                : 'Chặn Bot Turnstile/VAD'}
+                            </div>
+                            <div className="truncate text-[10px] font-medium text-slate-500">
+                              {String(d.details.note ?? d.details.reason ?? 'Cần kiểm tra')}
+                            </div>
+                          </div>
+                          <span
+                            className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                              d.status === 'resolved' ? 'bg-emerald-500' : 'bg-fintech-cobalt'
+                            }`}
+                          />
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* 2 Bottom Frosted Shortcut Pills (exact bottom-left pair in uxui1.jpg) */}
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSection('security')}
+                        className="btn-ceramic flex items-center justify-center gap-1.5 rounded-2xl py-2.5 text-[11px] font-bold"
+                      >
+                        <Shield className="h-3.5 w-3.5 text-emerald-600" /> Chống bot
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSection('demand_gaps')}
+                        className="btn-ceramic flex items-center justify-center gap-1.5 rounded-2xl py-2.5 text-[11px] font-bold"
+                      >
+                        <Flame className="h-3.5 w-3.5 text-fintech-cobalt" /> Nhu cầu trống (
+                        {kpis.openDemandGaps})
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                {filteredAdmins.length === 0 ? (
-                  <p className="text-xs font-semibold text-slate-600">
-                    Cần đăng nhập bằng quyền Root Admin để xem &amp; quản trị danh sách tài khoản.
-                  </p>
-                ) : (
-                  <>
+                {/* RIGHT COLUMN: 3 KPI Cards (+WoW) + 2 Pastel Charts + Quick Actions + Pill-Filtered Activity Table */}
+                <div className="space-y-4">
+                  {/* 3 KPI Cards Strip */}
+                  <div className="grid gap-3.5 sm:grid-cols-3">
+                    <div className="bento-card rounded-[22px] p-4">
+                      <div className="text-xs font-semibold text-slate-500">Phiên hôm nay</div>
+                      <div className="mt-1.5 text-2xl font-black tracking-tight tabular-nums text-slate-950">
+                        {kpis.dispatchesToday}
+                      </div>
+                      <div className="mt-1 text-xs font-bold tabular-nums text-emerald-600">
+                        +{kpis.dispatchesWoWPercent}% WoW
+                      </div>
+                    </div>
+
+                    <div className="bento-card rounded-[22px] p-4">
+                      <div className="text-xs font-semibold text-slate-500">Khớp &lt; 30 giây</div>
+                      <div className="mt-1.5 text-2xl font-black tracking-tight tabular-nums text-slate-950">
+                        {kpis.matchedUnder30sRate}%
+                      </div>
+                      <div className="mt-1 text-xs font-bold tabular-nums text-emerald-600">
+                        +{kpis.matchedUnder30sWoWPercent}% WoW
+                      </div>
+                    </div>
+
+                    <div className="bento-card flex items-center justify-between rounded-[22px] p-4">
+                      <div>
+                        <div className="text-xs font-semibold text-slate-500">Thợ trực chiến</div>
+                        <div className="mt-1.5 text-2xl font-black tracking-tight tabular-nums text-slate-950">
+                          {kpis.providersOnDuty} / {kpis.providersTotal}
+                        </div>
+                        <div className="mt-1 text-xs font-semibold text-slate-500">
+                          {kpis.verifiedProviders} đã xác thực CCCD
+                        </div>
+                      </div>
+                      <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-blue-50 text-sm font-black tabular-nums text-fintech-cobalt-deep">
+                        {kpis.openDemandGaps}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 2 Side-by-Side Pastel Charts */}
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <WaveTrendChart series={dashboard.trendSeries} />
+                    <WaveBreakdownBarChart data={dashboard.waveBreakdown} />
+                  </div>
+
+                  {/* Quick Actions Pill Bar */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSection('providers')}
+                      className="btn-ceramic inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold text-fintech-cobalt-deep"
+                    >
+                      <BadgeCheck className="h-3.5 w-3.5" /> Duyệt thợ mới
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowShieldModal(true)}
+                      className="btn-ceramic inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" /> Cập nhật Khiên Giá
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSection('live_waves')}
+                      className="btn-ceramic inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
+                    >
+                      <Activity className="h-3.5 w-3.5 text-slate-600" /> Mở Sóng trực tiếp
+                    </button>
+                  </div>
+
+                  {/* Pill-Filtered Activity Table (exact bottom-right table from uxui1.jpg!) */}
+                  <div className="bento-card space-y-3 rounded-[24px] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {ACTIVITY_TABS.map((t) => (
+                          <button
+                            key={t.key}
+                            type="button"
+                            onClick={() => {
+                              setActivityFilter(t.key);
+                              dispatchesPage.setPage(1);
+                            }}
+                            className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+                              activityFilter === t.key
+                                ? 'btn-cobalt'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                            }`}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="text-[11px] font-bold text-slate-400">
+                        {filteredDispatches.length} phiên phát sóng
+                      </span>
+                    </div>
+
                     <div className="space-y-2">
-                      {adminsPage.pageItems.map((a) => (
+                      {dispatchesPage.pageItems.map((d) => (
                         <div
-                          key={a.user_id}
-                          className="glass-row flex flex-wrap items-center justify-between gap-2 rounded-[20px] px-4 py-3 text-xs"
+                          key={d.id}
+                          data-testid="admin-dispatch-row"
+                          className="bento-subcard flex flex-wrap items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5 text-xs"
                         >
-                          <div>
-                            <div className="font-black text-slate-950">{a.full_name}</div>
-                            <div className="font-medium text-slate-600">{a.email}</div>
-                          </div>
-                          <div className="text-right">
-                            <span className="btn-luminous-violet inline-block rounded-full px-3 py-0.5 text-[10px] font-extrabold">
-                              {a.role}
-                            </span>
-                            <div className="mt-1 text-[11px] font-semibold text-slate-600">
-                              Phạm vi: {a.assigned_province_slugs.join(', ')}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`h-2 w-2 shrink-0 rounded-full ${
+                                  d.status === 'matched' || d.status === 'completed'
+                                    ? 'bg-emerald-500'
+                                    : d.status === 'fallback'
+                                      ? 'bg-rose-500'
+                                      : 'bg-fintech-cobalt'
+                                }`}
+                              />
+                              <span className="truncate font-extrabold text-slate-950">
+                                {d.clean_summary}
+                              </span>
                             </div>
+                            <div className="mt-0.5 pl-4 text-[11px] font-medium text-slate-500">
+                              {CATEGORY_BY_ID[d.category].shortLabel} • Đợt {d.current_wave} •{' '}
+                              {d.bids.length} báo giá
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-3">
+                            <div className="text-right">
+                              <div className="font-extrabold tabular-nums text-slate-900">
+                                {formatVnd(d.price_shield_min)} – {formatVnd(d.price_shield_max)}
+                              </div>
+                              <div className="text-[10px] font-bold uppercase text-slate-400">
+                                {d.status}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setInspectDispatch(d)}
+                              className="btn-cobalt rounded-full px-3.5 py-1.5 text-[11px] font-bold"
+                            >
+                              Chi tiết
+                            </button>
                           </div>
                         </div>
                       ))}
                     </div>
 
                     <PaginationBar
-                      totalItems={adminsPage.totalItems}
-                      page={adminsPage.page}
-                      pageSize={adminsPage.pageSize}
-                      onPageChange={adminsPage.setPage}
-                      onPageSizeChange={adminsPage.setPageSize}
+                      totalItems={dispatchesPage.totalItems}
+                      page={dispatchesPage.page}
+                      pageSize={dispatchesPage.pageSize}
+                      onPageChange={dispatchesPage.setPage}
+                      onPageSizeChange={dispatchesPage.setPageSize}
                     />
-                  </>
-                )}
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
-        )}
-      </main>
+            )}
 
-      {/* Custom Synchronized Popup 1: RBAC Auth Token Configuration */}
+            {/* ================= 2. LIVE WAVES VIEW ================= */}
+            {section === 'live_waves' && (
+              <section className="bento-card space-y-4 rounded-[24px] p-5">
+                <h2 className="text-base font-black text-slate-950">
+                  Sóng Phát Trực Tiếp &amp; Lịch Sử Phiên ({filteredDispatches.length})
+                </h2>
+                <div className="space-y-2.5">
+                  {dispatchesPage.pageItems.map((d) => (
+                    <div
+                      key={d.id}
+                      className="bento-subcard flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5 text-xs"
+                    >
+                      <div>
+                        <div className="font-extrabold text-slate-950">{d.clean_summary}</div>
+                        <div className="mt-0.5 text-slate-500">
+                          {CATEGORY_BY_ID[d.category].label} • Trạng thái: <strong>{d.status}</strong>{' '}
+                          • {d.bids.length} báo giá
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setInspectDispatch(d)}
+                        className="btn-cobalt rounded-full px-4 py-1.5 font-bold"
+                      >
+                        Xem phiên
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <PaginationBar
+                  totalItems={dispatchesPage.totalItems}
+                  page={dispatchesPage.page}
+                  pageSize={dispatchesPage.pageSize}
+                  onPageChange={dispatchesPage.setPage}
+                  onPageSizeChange={dispatchesPage.setPageSize}
+                />
+              </section>
+            )}
+
+            {/* ================= 3. PROVIDERS & MICRO-PRO VERIFICATION + MAP ANCHOR ================= */}
+            {section === 'providers' && (
+              <div className="grid gap-5 lg:grid-cols-[1.15fr_1fr]">
+                <div className="bento-card space-y-3.5 rounded-[24px] p-5">
+                  <h2 className="text-base font-black text-slate-950">
+                    Quản Lý Trạm Cố Định &amp; Micro-Pro ({filteredProviders.length})
+                  </h2>
+                  <div className="space-y-2.5">
+                    {providersPage.pageItems.map((p) => (
+                      <div
+                        key={p.id}
+                        className="bento-subcard flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5 text-xs"
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-extrabold text-slate-950">{p.display_name}</span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                                p.is_verified
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {p.is_verified ? 'Đã duyệt CCCD' : 'Chờ duyệt CCCD'}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-500">
+                            {p.address_text} • Uy tín <strong>{p.trust_score}/100</strong> •{' '}
+                            {p.is_on_duty ? 'Đang trực chiến' : 'Tạm nghỉ'}
+                          </div>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingProvider(p);
+                              setAnchorCoords({ lat: p.lat, lng: p.lng });
+                              setAnchorRadiusKm(Math.max(1, Math.round(p.service_radius_m / 1000)));
+                            }}
+                            className="btn-ceramic rounded-full px-3 py-1.5 text-[11px] font-bold"
+                          >
+                            Gắn Neo Map
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleVerifyProvider(p, !p.is_verified)}
+                            className={`rounded-full px-3.5 py-1.5 text-[11px] font-bold ${
+                              p.is_verified ? 'btn-ceramic text-rose-600' : 'btn-emerald'
+                            }`}
+                          >
+                            {p.is_verified ? 'Tạm khóa' : 'Duyệt CCCD'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <PaginationBar
+                    totalItems={providersPage.totalItems}
+                    page={providersPage.page}
+                    pageSize={providersPage.pageSize}
+                    onPageChange={providersPage.setPage}
+                    onPageSizeChange={providersPage.setPageSize}
+                  />
+                </div>
+
+                <div className="space-y-3">
+                  <DispatchMap
+                    center={anchorCoords}
+                    providers={dashboard?.providers ?? []}
+                    anchorPickMode={Boolean(editingProvider)}
+                    pickedCoords={anchorCoords}
+                    onPickCoords={setAnchorCoords}
+                    onSelectProvider={(p) => {
+                      setEditingProvider(p);
+                      setAnchorCoords({ lat: p.lat, lng: p.lng });
+                    }}
+                    heightClass="h-[360px]"
+                  />
+
+                  {editingProvider && (
+                    <div className="bento-card space-y-3 rounded-[22px] p-4 text-xs">
+                      <div className="flex items-center gap-2 font-black text-slate-950">
+                        <MapPin className="h-4 w-4 text-fintech-cobalt" />
+                        Chỉnh Neo: {editingProvider.display_name}
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Tọa độ ghim: ({anchorCoords.lat.toFixed(5)}, {anchorCoords.lng.toFixed(5)}) •
+                        Bán kính phục vụ: <strong>{anchorRadiusKm} km</strong>
+                      </p>
+                      <input
+                        type="range"
+                        min={1}
+                        max={15}
+                        value={anchorRadiusKm}
+                        onChange={(e) => setAnchorRadiusKm(Number(e.target.value))}
+                        className="w-full accent-blue-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleVerifyProvider(editingProvider, true)}
+                        className="btn-cobalt w-full rounded-full py-2.5 font-extrabold"
+                      >
+                        Lưu tọa độ Neo &amp; Xác thực CCCD
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* ================= 4. PRICE SHIELDS MANAGER ================= */}
+            {section === 'price_shields' && (
+              <section className="bento-card space-y-4 rounded-[24px] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-black text-slate-950">
+                    Quản Lý Khung Khiên Giá Địa Phương ({filteredShields.length})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setShowShieldModal(true)}
+                    className="btn-cobalt rounded-full px-4 py-2 text-xs font-bold"
+                  >
+                    + Cập nhật Khiên Giá
+                  </button>
+                </div>
+
+                <div className="grid gap-3 md:grid-cols-2">
+                  {shieldsPage.pageItems.map((ps) => (
+                    <div key={ps.id} className="bento-subcard rounded-2xl p-4 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-extrabold text-fintech-cobalt-deep">
+                          {ps.province_code} • {CATEGORY_BY_ID[ps.category].shortLabel}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShieldProv(ps.province_code);
+                            setShieldCat(ps.category);
+                            setShieldLabel(ps.service_label);
+                            setShieldMin(ps.min_price_vnd);
+                            setShieldMax(ps.max_price_vnd);
+                            setShieldUnit(ps.unit_label);
+                            setShowShieldModal(true);
+                          }}
+                          className="font-bold text-fintech-cobalt-deep hover:underline"
+                        >
+                          Sửa khung giá
+                        </button>
+                      </div>
+                      <h3 className="mt-2 text-sm font-black text-slate-950">{ps.service_label}</h3>
+                      <div className="mt-1.5 text-lg font-black tabular-nums text-emerald-700">
+                        {formatVnd(ps.min_price_vnd)} – {formatVnd(ps.max_price_vnd)}
+                      </div>
+                      <div className="text-[11px] text-slate-500">{ps.unit_label}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <PaginationBar
+                  totalItems={shieldsPage.totalItems}
+                  page={shieldsPage.page}
+                  pageSize={shieldsPage.pageSize}
+                  onPageChange={shieldsPage.setPage}
+                  onPageSizeChange={shieldsPage.setPageSize}
+                />
+              </section>
+            )}
+
+            {/* ================= 5 & 6. SECURITY / DISPUTE INBOX ================= */}
+            {(section === 'security' || section === 'disputes') && (
+              <section className="bento-card space-y-4 rounded-[24px] p-5">
+                <h2 className="text-base font-black text-slate-950">
+                  {section === 'security'
+                    ? 'An Toàn Hệ Thống, Chống Bot & RLS Zero-Trust'
+                    : `Hộp Thư Khiếu Nại & Tranh Chấp Khiên Giá (${filteredDisputes.length})`}
+                </h2>
+
+                <div className="space-y-2.5">
+                  {disputesPage.pageItems.map((d) => (
+                    <div
+                      key={d.id}
+                      className="bento-subcard flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4 text-xs"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                              d.type === 'price_dispute'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-blue-50 text-fintech-cobalt-deep'
+                            }`}
+                          >
+                            {d.type}
+                          </span>
+                          <span className="font-extrabold text-slate-950">
+                            {d.provider_name ?? 'Chặn bot tự động (Turnstile/VAD)'}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-slate-600">
+                          {String(d.details.note ?? d.details.reason ?? JSON.stringify(d.details))}
+                        </p>
+                      </div>
+
+                      {d.status === 'resolved' ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 font-bold text-emerald-700">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Đã xử lý
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleResolveDispute(d.id)}
+                          className="btn-cobalt rounded-full px-4 py-1.5 font-bold"
+                        >
+                          Đánh dấu Đã xử lý
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <PaginationBar
+                  totalItems={disputesPage.totalItems}
+                  page={disputesPage.page}
+                  pageSize={disputesPage.pageSize}
+                  onPageChange={disputesPage.setPage}
+                  onPageSizeChange={disputesPage.setPageSize}
+                />
+              </section>
+            )}
+
+            {/* ================= 7. DEMAND GAPS RADAR ================= */}
+            {section === 'demand_gaps' && (
+              <div className="space-y-4">
+                <DispatchMap
+                  center={CAN_THO_CENTER}
+                  providers={dashboard?.providers ?? []}
+                  demandGaps={filteredGaps}
+                  heightClass="h-80"
+                />
+
+                <section className="bento-card space-y-3.5 rounded-[24px] p-5">
+                  <h2 className="text-base font-black text-slate-950">
+                    Bản Đồ Nhu Cầu Trống — Tự Ghi Nhận Khi Fallback ({filteredGaps.length})
+                  </h2>
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {gapsPage.pageItems.map((g) => (
+                      <div key={g.id} className="bento-subcard rounded-2xl p-4 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-extrabold text-rose-800">
+                            {g.province_code} • {CATEGORY_BY_ID[g.category].shortLabel}
+                          </span>
+                          {g.resolved ? (
+                            <span className="font-bold text-emerald-700">Đã phủ thợ</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void handleResolveGap(g.id)}
+                              className="btn-cobalt rounded-full px-3 py-1 text-[11px] font-bold"
+                            >
+                              Đánh dấu đã phủ
+                            </button>
+                          )}
+                        </div>
+                        <p className="mt-2 font-bold text-slate-900">&ldquo;{g.raw_need}&rdquo;</p>
+                      </div>
+                    ))}
+                  </div>
+                  <PaginationBar
+                    totalItems={gapsPage.totalItems}
+                    page={gapsPage.page}
+                    pageSize={gapsPage.pageSize}
+                    onPageChange={gapsPage.setPage}
+                    onPageSizeChange={gapsPage.setPageSize}
+                  />
+                </section>
+              </div>
+            )}
+
+            {/* ================= 8. SETTINGS ================= */}
+            {section === 'settings' && (
+              <section className="bento-card max-w-xl space-y-4 rounded-[24px] p-5 text-xs">
+                <h2 className="text-base font-black text-slate-950">
+                  Cài Đặt Phiên RBAC &amp; Bảo Trì Free Tier
+                </h2>
+                <p className="text-slate-600">
+                  Phiên hiện tại: <strong>{actorEmail}</strong> ({actorRole}). Toàn bộ 9 bảng{' '}
+                  <code>tramds_*</code> đang bật RLS và tự dọn rác phiên quá hạn sau 14 ngày qua
+                  GitHub Actions Cron.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowAuthModal(true)}
+                  className="btn-cobalt inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 font-bold"
+                >
+                  <KeyRound className="h-4 w-4" /> Đổi Token / Khóa phiên RBAC
+                </button>
+              </section>
+            )}
+          </main>
+        </div>
+      </div>
+
+      {/* Custom Synchronized Modals */}
       <AppModal
         open={showAuthModal}
         onClose={() => setShowAuthModal(false)}
         title="Kết Nối Phiên Quản Trị RBAC"
-        subtitle="Nhập Supabase Access Token (JWT) hoặc khóa phiên Admin"
-        icon={<KeyRound className="h-5 w-5 text-luminous-violet" />}
+        subtitle="Nhập Supabase Access Token (JWT) hoặc apikey:<ADMIN_BOOTSTRAP_TOKEN>"
+        icon={<KeyRound className="h-5 w-5 text-fintech-cobalt" />}
         maxWidthClass="max-w-md"
       >
         <div className="space-y-3 text-xs">
           <input
             type="password"
-            value={tokenInput}
-            onChange={(e) => setTokenInput(e.target.value)}
-            placeholder="Supabase JWT hoặc apikey:..."
-            className="glass-input w-full rounded-2xl px-3.5 py-2.5 font-semibold"
+            value={tokenDraft}
+            onChange={(e) => setTokenDraft(e.target.value)}
+            className="bento-input w-full rounded-2xl px-3.5 py-2.5 font-semibold"
           />
           <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setShowAuthModal(false)}
-              className="btn-luminous-pearl rounded-full px-4 py-2 font-extrabold"
+              className="btn-ceramic rounded-full px-4 py-2 font-bold"
             >
               Đóng
             </button>
             <button
               type="button"
               onClick={() => {
-                setAdminToken(tokenInput.trim());
+                setAdminToken(tokenDraft.trim());
                 setShowAuthModal(false);
               }}
-              className="btn-luminous-violet rounded-full px-5 py-2 font-extrabold"
+              className="btn-cobalt rounded-full px-5 py-2 font-bold"
             >
-              Kết nối &amp; Đồng bộ
+              Kết nối &amp; Tải lại
             </button>
           </div>
         </div>
       </AppModal>
 
-      {/* Custom Synchronized Popup 2: Candidate Details Inspection */}
       <AppModal
-        open={Boolean(inspectCandidate)}
-        onClose={() => setInspectCandidate(null)}
-        title={inspectCandidate?.display_name ?? 'Chi tiết nguồn'}
-        subtitle={
-          inspectCandidate
-            ? `${CATEGORY_BY_ID[inspectCandidate.category].label} • ${inspectCandidate.source_type}`
-            : undefined
-        }
-        icon={<Eye className="h-5 w-5 text-teal-700" />}
+        open={Boolean(inspectDispatch)}
+        onClose={() => setInspectDispatch(null)}
+        title="Chi Tiết Phiên Phát Sóng Ngược"
+        subtitle={inspectDispatch?.id}
+        icon={<Radio className="h-5 w-5 text-fintech-cobalt" />}
         maxWidthClass="max-w-lg"
       >
-        {inspectCandidate && (
+        {inspectDispatch && (
           <div className="space-y-3 text-xs">
-            <div className="glass-row rounded-2xl p-3.5">
-              <p className="font-extrabold text-slate-900">Địa chỉ &amp; SĐT che bảo mật:</p>
-              <p className="mt-1 text-slate-700">
-                {inspectCandidate.address_text} • {inspectCandidate.phone_masked}
-              </p>
-              <p className="mt-1 text-[11px] font-semibold text-slate-500">
-                Tọa độ: ({inspectCandidate.lat.toFixed(5)}, {inspectCandidate.lng.toFixed(5)})
-              </p>
+            <div className="bento-subcard rounded-2xl p-3.5">
+              <div className="font-extrabold text-slate-950">{inspectDispatch.clean_summary}</div>
+              <div className="mt-1 text-slate-600">
+                Nhóm: {CATEGORY_BY_ID[inspectDispatch.category].label} • Đợt{' '}
+                {inspectDispatch.current_wave} • Trạng thái: <strong>{inspectDispatch.status}</strong>
+              </div>
+              <div className="mt-1 font-bold text-emerald-700">
+                Khiên Giá: {formatVnd(inspectDispatch.price_shield_min)} –{' '}
+                {formatVnd(inspectDispatch.price_shield_max)}
+              </div>
             </div>
-            <div className="glass-row rounded-2xl p-3.5">
-              <p className="font-extrabold text-slate-900">Phân tích phản hồi từ Gemini Flash:</p>
-              <p className="mt-1 text-slate-700">{inspectCandidate.ai_feedback_summary}</p>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setInspectCandidate(null)}
-                className="btn-luminous-pearl rounded-full px-4 py-2 font-extrabold"
-              >
-                Đóng
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = inspectCandidate;
-                  setInspectCandidate(null);
-                  startPromoteOnMap(target);
-                }}
-                className="btn-luminous-aqua rounded-full px-4 py-2 font-extrabold"
-              >
-                Duyệt &amp; Gắn Neo →
-              </button>
+
+            <div className="space-y-2">
+              <div className="font-extrabold text-slate-900">
+                Báo giá đã nhận ({inspectDispatch.bids.length}):
+              </div>
+              {inspectDispatch.bids.length === 0 ? (
+                <p className="text-slate-500">Chưa có báo giá nào.</p>
+              ) : (
+                inspectDispatch.bids.map((b) => (
+                  <div
+                    key={b.id}
+                    className="bento-card flex items-center justify-between rounded-2xl p-3"
+                  >
+                    <div>
+                      <div className="font-extrabold text-slate-950">{b.provider_name}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {b.eta_minutes} phút • {b.status}
+                      </div>
+                    </div>
+                    <div className="text-right font-black tabular-nums text-slate-950">
+                      {formatVnd(b.quoted_price_vnd)}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         )}
       </AppModal>
 
-      {/* Custom Synchronized Popup 3: Confirm Candidate Rejection (zero native confirm()) */}
       <AppModal
-        open={Boolean(rejectTarget)}
-        onClose={() => setRejectTarget(null)}
-        title="Xác nhận loại bỏ nguồn"
-        subtitle={rejectTarget?.display_name}
-        icon={<Trash2 className="h-5 w-5 text-rose-600" />}
+        open={showShieldModal}
+        onClose={() => setShowShieldModal(false)}
+        title="Cập Nhật Khung Khiên Giá"
+        subtitle="Thiết lập trần/sàn giá minh bạch theo tỉnh & nhóm dịch vụ"
+        icon={<ShieldCheck className="h-5 w-5 text-emerald-600" />}
         maxWidthClass="max-w-md"
       >
-        {rejectTarget && (
-          <div className="space-y-4 text-xs">
-            <p className="font-medium leading-relaxed text-slate-700">
-              Bạn chắc chắn muốn chuyển nguồn{' '}
-              <strong className="text-slate-950">{rejectTarget.display_name}</strong> sang trạng thái{' '}
-              <strong>Loại bỏ (rejected)</strong>? Nguồn này sẽ không được xuất bản lên bản đồ người
-              dân.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setRejectTarget(null)}
-                className="btn-luminous-pearl rounded-full px-4 py-2 font-extrabold"
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCandidateAction(rejectTarget.id, 'rejected')}
-                className="btn-luminous-rose rounded-full px-5 py-2 font-extrabold"
-              >
-                Xác nhận Loại bỏ
-              </button>
-            </div>
+        <form onSubmit={(e) => void handleSavePriceShield(e)} className="space-y-3 text-xs">
+          <SearchableSelect
+            value={shieldProv}
+            onChange={setShieldProv}
+            options={PROVINCE_OPTIONS}
+            searchPlaceholder="Tìm nhanh tỉnh/thành..."
+            ariaLabel="Chọn tỉnh"
+          />
+          <SearchableSelect
+            value={shieldCat}
+            onChange={(v) => setShieldCat(v as DispatchCategoryId)}
+            options={CATEGORY_OPTIONS}
+            searchPlaceholder="Tìm nhanh danh mục..."
+            ariaLabel="Chọn nhóm dịch vụ"
+          />
+          <input
+            required
+            value={shieldLabel}
+            onChange={(e) => setShieldLabel(e.target.value)}
+            placeholder="Mô tả gói dịch vụ"
+            className="bento-input w-full rounded-2xl px-3.5 py-2.5 font-semibold"
+          />
+          <div className="grid grid-cols-2 gap-2.5">
+            <input
+              type="number"
+              required
+              value={shieldMin}
+              onChange={(e) => setShieldMin(Number(e.target.value))}
+              placeholder="Giá sàn (VNĐ)"
+              className="bento-input rounded-2xl px-3.5 py-2.5 font-semibold tabular-nums"
+            />
+            <input
+              type="number"
+              required
+              value={shieldMax}
+              onChange={(e) => setShieldMax(Number(e.target.value))}
+              placeholder="Giá trần (VNĐ)"
+              className="bento-input rounded-2xl px-3.5 py-2.5 font-semibold tabular-nums"
+            />
           </div>
-        )}
+          <input
+            required
+            value={shieldUnit}
+            onChange={(e) => setShieldUnit(e.target.value)}
+            placeholder="Đơn vị tính (VD: VNĐ / lượt)"
+            className="bento-input w-full rounded-2xl px-3.5 py-2.5 font-semibold"
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowShieldModal(false)}
+              className="btn-ceramic rounded-full px-4 py-2 font-bold"
+            >
+              Hủy
+            </button>
+            <button type="submit" className="btn-cobalt rounded-full px-5 py-2 font-bold">
+              Lưu Khiên Giá
+            </button>
+          </div>
+        </form>
       </AppModal>
     </div>
   );

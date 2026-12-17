@@ -1,157 +1,170 @@
 import type {
-  AdminProfileRecord,
-  AdminPromoteCandidateInput,
-  AdminUpdateCandidateInput,
-  AdminUpdateStationAnchorInput,
-  CreateStationReviewInput,
-  DemandGapHotspotRecord,
-  MatchStationsQuery,
-  RootAdminUpsertProfileInput,
-  SourceCandidateRecord,
-  StationCategoryId,
-  StationPublicRecord,
-  StationReviewRecord,
-  UrgencyLevel,
+  AdminBentoDashboardPayload,
+  AdminResolveDisputeRequest,
+  AdminUpsertPriceShieldRequest,
+  AdminVerifyProviderRequest,
+  DemandGapRecord,
+  DispatchBidRecord,
+  DispatchCategoryId,
+  DispatchRecord,
+  DispatchStatus,
+  DispatchUrgency,
+  DisputeType,
+  PriceShieldRecord,
+  ProviderPublicRecord,
+  RegisterMicroProRequest,
+  SecurityDisputeRecord,
+  UserRole,
 } from '@tram-dan-sinh/shared';
 
-export interface StationSensitiveRecord {
+export interface AdminActorProfile {
+  id: string;
+  auth_user_id: string | null;
+  role: UserRole;
+  full_name: string;
+  email: string;
+  assigned_province_codes: string[];
+  is_active: boolean;
+}
+
+export interface ProviderEncryptedSecret {
   id: string;
   display_name: string;
+  provider_type: 'fixed_anchor' | 'micro_pro';
+  trust_score: number;
+  lat: number;
+  lng: number;
+  address_text: string;
+  phone_masked: string;
   phone_encrypted: string;
-  status: string;
-  owner_user_id: string | null;
 }
 
-export interface CallSessionRecord {
-  id: string;
-  station_id: string;
-  device_hash: string;
-  review_token_hash: string;
-  review_submitted: boolean;
-  expires_at: string;
+export interface AcceptBidLockResult {
+  ok: boolean;
+  errorCode: string | null;
+  matchedProviderId: string | null;
+  quotedPriceVnd: number | null;
+  etaMinutes: number | null;
+  isWithinShield: boolean;
 }
 
-export interface ReputationSweepResult {
-  hotStationsFlagged: number;
-  staleStationsEscalated: number;
-  prunedVoiceLogs: number;
-  prunedCallSessions: number;
-}
+export interface TramdsV3Repository {
+  ping(): Promise<boolean>;
 
-export interface SystemTelemetryStats {
-  totalStations: number;
-  tier1Stations: number;
-  tier2Stations: number;
-  hotMonitoringCount: number;
-  pendingCandidatesCount: number;
-  openUnmetDemandsCount: number;
-  pendingClaimsCount: number;
-}
+  // Price Shields
+  getPriceShield(provinceCode: string, category: DispatchCategoryId): Promise<PriceShieldRecord>;
+  listPriceShields(provinceCode?: string): Promise<PriceShieldRecord[]>;
+  upsertPriceShield(input: AdminUpsertPriceShieldRequest): Promise<PriceShieldRecord>;
 
-export interface TramdsV2Repository {
-  pingHealth(): Promise<{ ok: boolean; latencyMs: number; mode: 'supabase' | 'demo' }>;
-
-  // Public matching & Voice intent logging (no raw audio stored)
-  matchNearbyStations(query: MatchStationsQuery): Promise<StationPublicRecord[]>;
-  logVoiceRequest(params: {
-    inputMode: 'voice_opus' | 'text' | 'quick_chip';
-    intentCategory: StationCategoryId;
-    urgency: UrgencyLevel;
-    extractedSlots: Record<string, string>;
-    needsClarification: boolean;
-    matchedCount: number;
-    tier1MatchedCount: number;
+  // Providers & Wave Matching
+  findWaveProviders(params: {
     lat: number;
     lng: number;
+    category: DispatchCategoryId;
+    radiusMeters: number;
+    limit: number;
+    excludeIds?: string[];
+    preferredProviderId?: string | null;
+  }): Promise<ProviderPublicRecord[]>;
+  findFallbackProviders(params: {
+    lat: number;
+    lng: number;
+    category: DispatchCategoryId;
+    limit: number;
+  }): Promise<ProviderPublicRecord[]>;
+  getProviderWithSecret(providerId: string): Promise<ProviderEncryptedSecret | null>;
+  listProviders(provinceCode?: string): Promise<ProviderPublicRecord[]>;
+  findLastFiveStarProvider(
+    deviceHash: string,
+    category: DispatchCategoryId,
+  ): Promise<string | null>;
+  updateProviderDuty(params: {
+    providerId: string;
+    isOnDuty: boolean;
+    lat?: number;
+    lng?: number;
+  }): Promise<ProviderPublicRecord | null>;
+  registerProvider(
+    input: RegisterMicroProRequest,
+    phoneMasked: string,
+    phoneEncrypted: string,
+  ): Promise<ProviderPublicRecord>;
+  verifyProvider(
+    providerId: string,
+    input: AdminVerifyProviderRequest,
+  ): Promise<ProviderPublicRecord | null>;
+
+  // Dispatches & Atomic Bids
+  createDispatch(params: {
     deviceHash: string;
-  }): Promise<void>;
-  logUnmetDemand(params: {
-    category: StationCategoryId;
+    lat: number;
+    lng: number;
+    provinceCode: string;
+    category: DispatchCategoryId;
+    urgency: DispatchUrgency;
+    cleanSummary: string;
+    priceShieldMin: number;
+    priceShieldMax: number;
+    preferredProviderId: string | null;
+  }): Promise<DispatchRecord>;
+  getDispatchById(dispatchId: string): Promise<DispatchRecord | null>;
+  listLiveDispatches(provinceCode?: string): Promise<DispatchRecord[]>;
+  updateDispatchWave(
+    dispatchId: string,
+    nextWave: 1 | 2 | 3,
+    nextStatus: DispatchStatus,
+  ): Promise<DispatchRecord | null>;
+  createBid(params: {
+    dispatchId: string;
+    providerId: string;
+    quotedPriceVnd: number;
+    etaMinutes: number;
+    note: string;
+    isWithinShield: boolean;
+  }): Promise<DispatchBidRecord>;
+  acceptBidAtomic(params: {
+    dispatchId: string;
+    bidId: string;
+    deviceHash: string;
+  }): Promise<AcceptBidLockResult>;
+
+  // Reviews, Demand Gaps & Security Disputes
+  createReviewAndRecalculate(params: {
+    dispatchId: string;
+    providerId: string;
+    deviceHash: string;
+    rating: number;
+    isPriceHonest: boolean;
+    quickTags: string[];
+  }): Promise<{ newTrustScore: number; newAcceptanceRate: number; newMedianEta: number }>;
+  logDemandGap(params: {
+    dispatchId: string | null;
+    lat: number;
+    lng: number;
+    provinceCode: string;
+    category: DispatchCategoryId;
     rawNeed: string;
-    lat: number;
-    lng: number;
-    urgency: UrgencyLevel;
-    deviceHash: string;
-  }): Promise<{ id: string }>;
+  }): Promise<DemandGapRecord>;
+  resolveDemandGap(gapId: string): Promise<DemandGapRecord | null>;
+  logSecurityDispute(params: {
+    type: DisputeType;
+    dispatchId?: string | null;
+    providerId?: string | null;
+    deviceHash?: string | null;
+    details: Record<string, unknown>;
+  }): Promise<SecurityDisputeRecord>;
+  updateDisputeStatus(
+    disputeId: string,
+    input: AdminResolveDisputeRequest,
+  ): Promise<SecurityDisputeRecord | null>;
 
-  // Anti-scrape phone reveal, verified reviews & claims
-  getStationSensitiveById(stationId: string): Promise<StationSensitiveRecord | null>;
-  createCallSession(params: {
-    stationId: string;
-    deviceHash: string;
-    ipHash: string;
-    callerLat?: number;
-    callerLng?: number;
-    turnstileVerified: boolean;
-    reviewTokenHash: string;
-    expiresAt: string;
-  }): Promise<{ id: string }>;
-  getCallSessionById(sessionId: string): Promise<CallSessionRecord | null>;
-  createVerifiedReview(
-    stationId: string,
-    input: CreateStationReviewInput,
-  ): Promise<{
-    review: StationReviewRecord;
-    newTrustScore: number;
-    newMonitoringTier: 'hot' | 'stable' | 'cold';
+  // RBAC & Admin Dashboard & Cron
+  getAdminProfileByAuthId(authUserId: string): Promise<AdminActorProfile | null>;
+  getAdminBentoDashboard(provinceCodes?: string[]): Promise<AdminBentoDashboardPayload>;
+  runCleanupExpired(): Promise<{
+    expiredDispatchesClosed: number;
+    purgedOldDispatches: number;
+    purgedOldBotLogs: number;
+    ranAt: string;
   }>;
-  createStationClaim(params: {
-    stationId: string;
-    claimantName: string;
-    claimantPhoneEncrypted: string;
-    claimantPhoneMasked: string;
-    proofNote: string;
-    deviceHash: string;
-  }): Promise<{ id: string }>;
-
-  // Partner On-Duty real-time toggle
-  toggleStationOnDuty(
-    stationId: string,
-    isOnDuty: boolean,
-  ): Promise<{ stationId: string; isOnDuty: boolean; updatedAt: string }>;
-
-  // Admin & Root Admin Portal
-  getAdminProfileByUserId(userId: string): Promise<AdminProfileRecord | null>;
-  listSourceCandidates(filters: {
-    status?: string;
-    provinceSlug?: string;
-  }): Promise<SourceCandidateRecord[]>;
-  createSourceCandidate(params: {
-    displayName: string;
-    category: StationCategoryId;
-    provinceSlug: string;
-    addressText: string;
-    lat: number;
-    lng: number;
-    phoneEncrypted: string | null;
-    phoneMasked: string;
-    sourceType: 'osm_overpass' | 'admin_quick_import' | 'demand_gap_task';
-    sourceUrl: string | null;
-    rawExcerpt: string;
-    feedbackPositiveCount: number;
-    feedbackNegativeCount: number;
-    aiFeedbackSummary: string;
-    adminNotes?: string;
-  }): Promise<SourceCandidateRecord>;
-  updateSourceCandidate(
-    candidateId: string,
-    input: AdminUpdateCandidateInput,
-  ): Promise<SourceCandidateRecord>;
-  promoteCandidateToStation(
-    candidateId: string,
-    input: AdminPromoteCandidateInput & {
-      phoneEncrypted: string;
-      phoneMasked: string;
-    },
-  ): Promise<StationPublicRecord>;
-  listAllStationsForAdmin(provinceSlug?: string): Promise<StationPublicRecord[]>;
-  updateStationAnchor(
-    stationId: string,
-    input: AdminUpdateStationAnchorInput,
-  ): Promise<StationPublicRecord>;
-  getDemandGapHotspots(provinceSlug?: string, days?: number): Promise<DemandGapHotspotRecord[]>;
-  listAdminProfiles(): Promise<AdminProfileRecord[]>;
-  upsertAdminProfile(input: RootAdminUpsertProfileInput): Promise<AdminProfileRecord>;
-  getSystemTelemetry(): Promise<SystemTelemetryStats>;
-  runReputationSweep(): Promise<ReputationSweepResult>;
 }

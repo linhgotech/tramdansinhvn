@@ -2,104 +2,71 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
-import { ZodError } from 'zod';
 import type { AppEnv } from '../../config/env.js';
 import { AppError } from '../../domain/errors.js';
-import type { TramdsV2Repository } from '../../domain/repository.js';
+import type { TramdsV3Repository } from '../../domain/repository.js';
+import { ReverseDispatchService } from '../../application/services/dispatch.service.js';
+import { GeminiVoiceSignalEngine } from '../../infrastructure/ai/gemini-voice.js';
 import { PhoneCipher } from '../../infrastructure/crypto/phone-cipher.js';
-import { TurnstileVerifier } from '../../infrastructure/security/turnstile.js';
 import { RbacAuthGuard } from '../../infrastructure/security/auth-rbac.js';
-import { GeminiVoiceResolver } from '../../infrastructure/ai/gemini-voice.js';
-import { DemoTramdsV2Repository } from '../../infrastructure/supabase/demo-repository.js';
-import { SupabaseTramdsV2Repository } from '../../infrastructure/supabase/supabase-repository.js';
-import { VoiceMatchingService } from '../../application/services/voice.service.js';
-import { StationService } from '../../application/services/station.service.js';
-import { AdminPortalService } from '../../application/services/admin.service.js';
-import { registerSystemRoutes } from './routes/v1/system.routes.js';
-import { registerVoiceRoutes } from './routes/v1/voice.routes.js';
-import { registerStationRoutes } from './routes/v1/stations.routes.js';
-import { registerPartnerRoutes } from './routes/v1/partner.routes.js';
-import { registerAdminRoutes } from './routes/v1/admin.routes.js';
+import { TurnstileVerifier } from '../../infrastructure/security/turnstile.js';
+import { DemoTramdsV3Repository } from '../../infrastructure/supabase/demo-repository.js';
+import { SupabaseTramdsV3Repository } from '../../infrastructure/supabase/supabase-repository.js';
+import { registerV3SystemRoutes } from './routes/v3/system.routes.js';
+import { registerV3DispatchRoutes } from './routes/v3/dispatch.routes.js';
+import { registerV3PartnerRoutes } from './routes/v3/partner.routes.js';
+import { registerV3AdminRoutes } from './routes/v3/admin.routes.js';
+
+function isOriginAllowed(origin: string | undefined, allowedList: string[]): boolean {
+  if (!origin) return true;
+  return allowedList.some((pattern) => {
+    if (pattern === '*') return true;
+    if (pattern.includes('*')) {
+      const regex = new RegExp(
+        `^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`,
+      );
+      return regex.test(origin);
+    }
+    return pattern === origin;
+  });
+}
 
 export async function buildApp(env: AppEnv): Promise<FastifyInstance> {
   const app = Fastify({
-    logger: {
-      level: env.LOG_LEVEL,
-      redact: [
-        'req.headers.authorization',
-        'req.headers["x-cron-secret"]',
-        'req.headers["x-admin-api-key"]',
-        'req.headers["x-webhook-signature"]',
-      ],
-    },
+    logger: env.NODE_ENV === 'test' ? false : { level: env.LOG_LEVEL },
+    bodyLimit: 1_048_576, // 1MB ceiling (Opus audio <= 500KB)
     trustProxy: true,
-    bodyLimit: 720 * 1024, // 720KB JSON ceiling (accommodates <=500KB base64 Opus audio safely on 512MB RAM)
   });
 
-  // 1. Security Headers
-  await app.register(helmet, {
-    contentSecurityPolicy: false,
-    crossOriginResourcePolicy: { policy: 'cross-origin' },
-  });
-
-  // 2. Strict CORS Whitelist (supports exact domains + safe wildcard Vercel previews)
-  const matchesOrigin = (origin: string): boolean => {
-    for (const pattern of env.allowedOriginsList) {
-      if (pattern === origin) return true;
-      if (pattern.includes('*')) {
-        const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[a-zA-Z0-9-]+');
-        if (new RegExp(`^${escaped}$`).test(origin)) return true;
-      }
-    }
-    return env.NODE_ENV !== 'production' && origin.startsWith('http://localhost:');
-  };
-
+  await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cors, {
+    credentials: true,
     origin: (origin, cb) => {
-      if (!origin) {
+      if (isOriginAllowed(origin, env.allowedOriginsList)) {
         cb(null, true);
-        return;
+      } else {
+        cb(new AppError(403, 'CORS_BLOCKED', 'Origin không nằm trong danh sách cho phép.'), false);
       }
-      cb(null, matchesOrigin(origin));
     },
-    methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
-    allowedHeaders: [
-      'Content-Type',
-      'Authorization',
-      'x-device-hash',
-      'x-cron-secret',
-      'x-admin-api-key',
-      'x-webhook-timestamp',
-      'x-webhook-signature',
-    ],
-    maxAge: 86_400,
   });
 
-  // 3. Composite Anti-Bot Rate Limiter (IP + Device Hash)
   await app.register(rateLimit, {
     global: true,
-    max: 100,
+    max: 120,
     timeWindow: '1 minute',
     keyGenerator: (req) => {
-      const dev = req.headers['x-device-hash'];
-      return `${req.ip}:${typeof dev === 'string' ? dev.slice(0, 64) : 'anon'}`;
+      const dev = (req.headers['x-device-hash'] as string | undefined)?.slice(0, 32) ?? '';
+      return `${req.ip}:${dev}`;
     },
-    errorResponseBuilder: (_req, ctx) => ({
-      error: {
-        code: 'RATE_LIMIT_EXCEEDED',
-        message: `Bạn gửi yêu cầu quá nhanh. Vui lòng thử lại sau ${ctx.after}.`,
-      },
-    }),
   });
 
-  // 4. Clean Architecture Dependency Composition
-  const repo: TramdsV2Repository = env.useDemoRepository
-    ? new DemoTramdsV2Repository()
-    : new SupabaseTramdsV2Repository(env.SUPABASE_URL!, env.SUPABASE_SERVICE_ROLE_KEY);
+  const cipher = new PhoneCipher(env.PHONE_ENCRYPTION_KEY);
+  const repo: TramdsV3Repository = env.useDemoRepository
+    ? new DemoTramdsV3Repository(cipher)
+    : new SupabaseTramdsV3Repository(env.SUPABASE_URL!, env.SUPABASE_SERVICE_ROLE_KEY);
 
-  const phoneCipher = new PhoneCipher(env.PHONE_ENCRYPTION_KEY);
+  const voiceAi = new GeminiVoiceSignalEngine(env.GEMINI_API_KEY, env.GEMINI_MODEL);
   const turnstile = new TurnstileVerifier(env.TURNSTILE_SECRET_KEY, env.NODE_ENV === 'production');
-  const gemini = new GeminiVoiceResolver(env.GEMINI_API_KEY, env.GEMINI_MODEL);
   const authGuard = new RbacAuthGuard(
     repo,
     env.SUPABASE_URL ?? '',
@@ -107,62 +74,36 @@ export async function buildApp(env: AppEnv): Promise<FastifyInstance> {
     env.ADMIN_BOOTSTRAP_TOKEN,
     env.NODE_ENV === 'production',
   );
+  const dispatchService = new ReverseDispatchService(repo, voiceAi, cipher, turnstile);
 
-  const voiceService = new VoiceMatchingService(repo, gemini, turnstile);
-  const stationService = new StationService(repo, phoneCipher, turnstile);
-  const adminService = new AdminPortalService(repo, gemini, phoneCipher);
+  registerV3SystemRoutes(app, {
+    repo,
+    cronSecret: env.CRON_SECRET,
+    useDemoRepository: env.useDemoRepository,
+  });
+  registerV3DispatchRoutes(app, { dispatchService, repo });
+  registerV3PartnerRoutes(app, { repo, cipher });
+  registerV3AdminRoutes(app, { repo, authGuard });
 
-  // 5. Global Zero-Leak Error Handler
-  app.setErrorHandler((err, req, reply) => {
-    if (err instanceof ZodError) {
-      return reply.status(400).send({
-        error: {
-          code: 'VALIDATION_ERROR',
-          message: 'Dữ liệu đầu vào chưa đúng định dạng.',
-          fields: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
-        },
-      });
-    }
+  // Zero-Trust Global Error Handler (never leaks stack traces)
+  app.setErrorHandler((err, _req, reply) => {
     if (err instanceof AppError) {
       return reply.status(err.statusCode).send({
         error: { code: err.code, message: err.message },
       });
     }
     const fastifyErr = err as { statusCode?: number; message?: string };
-    if (fastifyErr.statusCode === 429) {
-      return reply.status(429).send({
-        error: { code: 'RATE_LIMIT_EXCEEDED', message: fastifyErr.message ?? 'Quá nhiều yêu cầu.' },
-      });
-    }
-    req.log.error({ err }, 'Unhandled V2 API error');
-    return reply.status(500).send({
-      error: {
-        code: 'INTERNAL_SERVER_ERROR',
-        message: 'Hệ thống đang bận, vui lòng thử lại sau ít phút.',
-      },
+    const status = fastifyErr.statusCode ?? 500;
+    const message =
+      status === 429
+        ? 'Bạn gửi yêu cầu quá nhanh. Vui lòng chờ giây lát.'
+        : status < 500
+          ? (fastifyErr.message ?? 'Yêu cầu không hợp lệ.')
+          : 'Hệ thống đang bận xử lý. Vui lòng thử lại sau giây lát.';
+    return reply.status(status).send({
+      error: { code: status === 429 ? 'RATE_LIMITED' : 'INTERNAL_ERROR', message },
     });
   });
-
-  // 6. Register API v1 Routes
-  await app.register(
-    async (v1) => {
-      await registerSystemRoutes(v1, { repo, cronSecret: env.CRON_SECRET });
-      await registerVoiceRoutes(v1, voiceService);
-      await registerStationRoutes(v1, stationService);
-      await registerPartnerRoutes(v1, {
-        stationService,
-        partnerWebhookSecret: env.PARTNER_WEBHOOK_SECRET,
-      });
-      await registerAdminRoutes(v1, { adminService, authGuard });
-    },
-    { prefix: '/api/v1' },
-  );
-
-  app.get('/', async () => ({
-    service: 'Trạm Dân Sinh v2.0 — Voice-First & Hyper-Local Station Engine',
-    version: '2.0.0',
-    health: '/api/v1/health',
-  }));
 
   return app;
 }

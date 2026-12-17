@@ -20,22 +20,15 @@ interface SearchableSelectProps {
   ariaLabel?: string;
   emptyText?: string;
   size?: 'sm' | 'md';
-  /** Popover alignment & optional upward opening */
   align?: 'left' | 'right';
   openDirection?: 'down' | 'up';
   className?: string;
   triggerClassName?: string;
-  /** Compact pure-numeric trigger styling (used for pagination 5/10/20/50) */
   compact?: boolean;
   disabled?: boolean;
   testId?: string;
 }
 
-/**
- * Custom Luminous Crystal Searchable Select
- * - Replaces 100% of native browser <select> elements across the system
- * - Instant Vietnamese diacritic-insensitive quick search on every option selector
- */
 export function SearchableSelect({
   value,
   onChange,
@@ -43,7 +36,7 @@ export function SearchableSelect({
   placeholder = 'Chọn tùy chọn...',
   searchPlaceholder = 'Tìm nhanh...',
   ariaLabel,
-  emptyText = 'Không tìm thấy tùy chọn phù hợp.',
+  emptyText = 'Không có tùy chọn phù hợp.',
   size = 'md',
   align = 'left',
   openDirection = 'down',
@@ -122,20 +115,20 @@ export function SearchableSelect({
           setOpen((v) => !v);
           if (open) setQuery('');
         }}
-        className={`glass-input flex w-full items-center justify-between gap-2 text-left font-bold transition disabled:opacity-50 ${
+        className={`bento-input flex w-full items-center justify-between gap-2 text-left font-semibold transition disabled:opacity-50 ${
           compact
             ? 'rounded-full px-3 py-1.5 text-xs'
             : size === 'sm'
-              ? 'rounded-2xl px-3 py-2 text-xs'
+              ? 'rounded-xl px-3 py-2 text-xs'
               : 'rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm'
-        } ${open ? 'border-luminous-violet ring-2 ring-violet-500/20' : ''} ${triggerClassName}`}
+        } ${open ? 'border-fintech-cobalt ring-2 ring-blue-500/15' : ''} ${triggerClassName}`}
       >
-        <span className={`truncate ${selectedOption ? 'text-slate-950' : 'text-slate-500'}`}>
+        <span className={`truncate ${selectedOption ? 'text-slate-950' : 'text-slate-400'}`}>
           {selectedOption ? selectedOption.label : placeholder}
         </span>
         <ChevronDown
-          className={`h-4 w-4 shrink-0 text-luminous-violet transition-transform duration-150 ${
-            open ? 'rotate-180' : ''
+          className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 ${
+            open ? 'rotate-180 text-fintech-cobalt' : ''
           }`}
         />
       </button>
@@ -143,15 +136,14 @@ export function SearchableSelect({
       {open && (
         <div
           role="listbox"
-          className={`glass-panel absolute z-[70] overflow-hidden rounded-[22px] p-2 ${
-            compact ? 'min-w-[118px]' : 'w-full min-w-[230px]'
+          className={`bento-shell absolute z-[70] overflow-hidden rounded-[20px] bg-white p-2 ${
+            compact ? 'min-w-[110px]' : 'w-full min-w-[230px]'
           } ${align === 'right' ? 'right-0' : 'left-0'} ${
             openDirection === 'up' ? 'bottom-full mb-2' : 'top-full mt-2'
           }`}
         >
-          {/* Quick Search Input inside EVERY option popup */}
           <div className="relative mb-1.5">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-luminous-violet" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               ref={inputRef}
               type="text"
@@ -159,13 +151,13 @@ export function SearchableSelect({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
-              className="w-full rounded-xl border border-white/90 bg-white/90 py-1.5 pl-8 pr-7 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:border-luminous-violet focus:outline-none"
+              className="w-full rounded-xl border border-bento-border bg-slate-50 py-1.5 pl-8 pr-7 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:border-fintech-cobalt focus:bg-white focus:outline-none"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery('')}
-                aria-label="Xóa từ khóa tìm nhanh"
+                aria-label="Xóa tìm nhanh"
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
               >
                 <X className="h-3.5 w-3.5" />
@@ -175,7 +167,7 @@ export function SearchableSelect({
 
           <div className="max-h-56 space-y-0.5 overflow-y-auto pr-0.5">
             {filteredOptions.length === 0 ? (
-              <p className="px-2.5 py-3 text-center text-[11px] font-semibold text-slate-500">
+              <p className="px-2.5 py-3 text-center text-[11px] font-medium text-slate-500">
                 {emptyText}
               </p>
             ) : (
@@ -190,8 +182,8 @@ export function SearchableSelect({
                     onClick={() => handleSelect(opt.value)}
                     className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition ${
                       isSelected
-                        ? 'btn-luminous-violet font-extrabold'
-                        : 'font-semibold text-slate-800 hover:bg-violet-50/90 hover:text-violet-900'
+                        ? 'btn-cobalt font-bold'
+                        : 'font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-950'
                     }`}
                   >
                     <div className="min-w-0">
